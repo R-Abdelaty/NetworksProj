@@ -17,7 +17,7 @@ export function createTransport({ url, token }) {
     statusListeners.forEach((fn) => fn(status));
   }
 
-    // Opens the WebSocket and logs in with the token.
+  // Opens the WebSocket and logs in with the token.
   function connect() {
     wantOpen = true;
     setStatus('connecting');
@@ -32,7 +32,7 @@ export function createTransport({ url, token }) {
       }));
     };
 
-        // Every message from the server arrives here
+    // Every message from the server arrives here
     socket.onmessage = (event) => {
       let msg;
       try {
@@ -54,7 +54,7 @@ export function createTransport({ url, token }) {
       }
     };
 
-        // The connection closed (Wi-Fi lost, server stopped, or we closed it)
+    // The connection closed (Wi-Fi lost, server stopped, or we closed it)
     socket.onclose = () => {
       socket = null;
       setStatus('offline');
@@ -66,11 +66,12 @@ export function createTransport({ url, token }) {
 
       // If the app still wants to be connected, try again in 2 seconds
       if (wantOpen) {
-        setTimeout(connect, 2000);
+        setTimeout(() => { if (wantOpen) connect(); }, 2000);
       }
     };
+  }
 
-    // Sends one message. Returns a Promise that finishes with the server's
+  // Sends one message. Returns a Promise that finishes with the server's
   // ack, or fails if we're offline or the connection drops first.
   function send(envelope) {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
@@ -96,5 +97,4 @@ export function createTransport({ url, token }) {
     onMessage: (fn) => messageListeners.push(fn),
     onStatus: (fn) => statusListeners.push(fn),
   };
-
 }
