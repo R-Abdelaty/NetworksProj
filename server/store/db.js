@@ -107,7 +107,139 @@ function userFromToken(token) {
   return row ? row.username : null;
 }
 
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+// "OR IGNORE": if a row with the same id already exists, do nothing instead
+// of failing. That is how a retried message is stored only once.
+const insertMessage = db.prepare(`
+  INSERT OR IGNORE INTO messages (id, type, from_user, to_user, group_id, body, ts, server_ts)
+  VALUES (@id, @type, @from, @to, @groupId, @body, @ts, @serverTs)
+`);
+const selectMessageById = db.prepare('SELECT seq, server_ts FROM messages WHERE id = ?');
+
+// Saves a message, or recognises it as a retry of one already saved.
+// In: an envelope whose "from" the hub has already set from the token.
+// Out: { seq, serverTs, duplicate }. For a duplicate, seq and serverTs are
+// the ORIGINAL values, so the hub can re-send exactly the same ack.
+function saveMessage(env) {
+  const serverTs = Date.now();
+  const result = insertMessage.run({
+    id: env.id,
+    type: env.type,
+    from: normalize(env.from),
+    to: env.to == null ? null : normalize(env.to),
+    groupId: env.groupId ?? null,
+    body: JSON.stringify(env.body), // keeps text and objects exactly as sent
+    ts: env.ts,
+    serverTs,
+  });
+
+  if (result.changes === 1) {
+    // A new row was inserted; SQLite gave it the next seq.
+    return { seq: Number(result.lastInsertRowid), serverTs, duplicate: false };
+  }
+  // Nothing was inserted, so this id was already stored: a retry.
+  const old = selectMessageById.get(env.id);
+  return { seq: old.seq, serverTs: old.server_ts, duplicate: true };
+}
+
+// Every message after sinceSeq that this user should see: DMs sent to them,
+// messages they sent themselves (so history shows up on a new device), and
+// messages in any group they are a member of. Oldest first.
+const selectSince = db.prepare(`
+  SELECT * FROM messages
+  WHERE seq > @sinceSeq
+    AND (to_user = @user
+         OR from_user = @user
+         OR group_id IN (SELECT group_id FROM group_members WHERE username = @user))
+  ORDER BY seq
+`);
+
+// Turns a database row back into a protocol envelope.
+function rowToEnvelope(row) {
+  return {
+    v: 1,
+    id: row.id,
+    type: row.type,
+    from: row.from_user,
+    to: row.to_user,
+    groupId: row.group_id,
+    body: JSON.parse(row.body),
+    ts: row.ts,
+    seq: row.seq,
+    serverTs: row.server_ts,
+  };
+}
+
+// Used for offline sync and for loading history.
+// In: username, the highest seq the client has (0 = everything).
+// Out: array of envelopes, ordered by seq.
+function getMessagesSince(username, sinceSeq) {
+  const rows = selectSince.all({ user: normalize(username), sinceSeq: Number(sinceSeq) || 0 });
+  return rows.map(rowToEnvelope);
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+
+const insertGroup = db.prepare('INSERT INTO groups (group_id, name, created_at) VALUES (?, ?, ?)');
+const insertMember = db.prepare('INSERT OR IGNORE INTO group_members (group_id, username) VALUES (?, ?)');
+const selectMembers = db.prepare('SELECT username FROM group_members WHERE group_id = ? ORDER BY username');
+const selectUserGroups = db.prepare(`
+  SELECT g.group_id, g.name FROM groups g
+  JOIN group_members m ON m.group_id = g.group_id
+  WHERE m.username = ?
+  ORDER BY g.created_at
+`);
+
+// db.transaction wraps the inserts so the group and all its members are
+// saved together, or not at all if something fails halfway.
+const insertGroupWithMembers = db.transaction((groupId, name, members) => {
+  insertGroup.run(groupId, name, Date.now());
+  for (const m of members) insertMember.run(groupId, m);
+});
+
+// Creates a group. The caller (hub) should include the creator in members.
+// In: group name, array of usernames.
+// Out: the new groupId (UUID).
+// Throws an Error with code 'UNKNOWN_USER' if a member is not registered.
+function createGroup(name, members) {
+  const unique = [...new Set(members.map(normalize))]; // drop repeats
+  for (const m of unique) {
+    if (!userExists(m)) {
+      const err = new Error('Unknown user: ' + m);
+      err.code = 'UNKNOWN_USER';
+      throw err;
+    }
+  }
+  const groupId = crypto.randomUUID();
+  insertGroupWithMembers(groupId, String(name).trim() || 'Group', unique);
+  return groupId;
+}
+
+// In: groupId. Out: array of usernames (empty if the group doesn't exist).
+function getGroupMembers(groupId) {
+  return selectMembers.all(groupId).map(r => r.username);
+}
+
+// All groups a user belongs to, so a reconnecting client can learn about
+// groups that were created while it was offline.
+// In: username. Out: array of { groupId, name, members }, the same shape as
+// a group_info body.
+function getUserGroups(username) {
+  return selectUserGroups.all(normalize(username)).map(g => ({
+    groupId: g.group_id,
+    name: g.name,
+    members: getGroupMembers(g.group_id),
+  }));
+}
+
 module.exports = {
   createUser, verifyUser, userExists,
   createToken, userFromToken,
+  saveMessage, getMessagesSince,
+  createGroup, getGroupMembers, getUserGroups,
 };
