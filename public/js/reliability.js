@@ -90,8 +90,12 @@ export function createReliability({ username, storage = globalThis.localStorage,
   function trySend(env) {
     if (!transport || !online || inFlight.has(env.id)) return;
     inFlight.add(env.id);
+    const start = performance.now(); // for the latency metric
     transport.send(env)
-      .then((ack) => handleAck(ack))
+      .then((ack) => {
+        recordLatency(performance.now() - start);
+        handleAck(ack);
+      })
       .catch(() => { /* still in the outbox; the next flush retries it */ })
       .finally(() => inFlight.delete(env.id));
   }
@@ -109,6 +113,32 @@ export function createReliability({ username, storage = globalThis.localStorage,
     outbox = outbox.filter((env) => env.id !== id);
     saveOutbox(outbox);
     ackListeners.forEach((fn) => fn(ack.body));
+  }
+
+  // --- latency metric --------------------------------------------------------
+  // Ack round-trip time: from handing the message to the transport until the
+  // server's ack comes back. That covers phone -> Wi-Fi -> server -> save in
+  // SQLite -> back. Sender -> receiver latency is about half of the round trip
+  // plus the server's forwarding time, so this is a close, measurable stand-in
+  // that needs no clock sync between two phones.
+
+  const latencies = []; // last 500 round-trip times in ms
+
+  function recordLatency(ms) {
+    latencies.push(ms);
+    if (latencies.length > 500) latencies.shift();
+  }
+
+  // Out: { count, avgMs, minMs, maxMs } over the recorded sends.
+  function getStats() {
+    if (!latencies.length) return { count: 0, avgMs: 0, minMs: 0, maxMs: 0 };
+    const sum = latencies.reduce((a, b) => a + b, 0);
+    return {
+      count: latencies.length,
+      avgMs: Math.round((sum / latencies.length) * 10) / 10,
+      minMs: Math.round(Math.min(...latencies) * 10) / 10,
+      maxMs: Math.round(Math.max(...latencies) * 10) / 10,
+    };
   }
 
   // --- receiving -------------------------------------------------------------
@@ -177,6 +207,7 @@ export function createReliability({ username, storage = globalThis.localStorage,
     handleIncoming,         // (envelope) exposed for tests
     syncEnvelope,           // () -> sync envelope
     getLastSeq: () => lastSeq,
+    getStats,               // () -> { count, avgMs, minMs, maxMs } ack round-trip times
     pending: () => outbox.slice(),          // messages still waiting for an ack
     onMessage: (fn) => messageListeners.push(fn), // new, de-duplicated messages
     onAck: (fn) => ackListeners.push(fn),         // ({id, seq, serverTs}) a message was stored
