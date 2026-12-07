@@ -1,4 +1,4 @@
-export function createTransport({ url, token }) {
+export function createTransport({ url, token, getSinceSeq }) {
   let stream = null;            // the live EventSource (null when not connected)
   let wantOpen = false;         // true while the UI wants us connected
   let lastSeq = 0;              // highest seq received, used to catch up after a reconnect
@@ -15,7 +15,7 @@ export function createTransport({ url, token }) {
     wantOpen = true;
     setStatus('connecting');
     stream = new EventSource(url + '/api/stream?token=' + encodeURIComponent(token)
-      + '&sinceSeq=' + lastSeq);
+      + '&sinceSeq=' + (getSinceSeq ? getSinceSeq() : lastSeq));
 
     // The stream is open: we can receive messages
     stream.onopen = () => setStatus('online');

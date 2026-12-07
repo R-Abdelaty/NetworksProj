@@ -5,7 +5,7 @@ function makeId() {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function createTransport({ url, token }) {
+export function createTransport({ url, token, getSinceSeq }) {
   let socket = null;            // the live WebSocket (null when not connected)
   let wantOpen = false;         // true while the UI wants us connected
   const messageListeners = [];  // functions to call when a message arrives
@@ -42,6 +42,14 @@ export function createTransport({ url, token }) {
       }
 
       if (msg.type === 'auth_ok') {
+        // Logged in. First ask for everything we missed while offline,
+        // then tell the UI we're online (so the outbox re-sends after sync).
+        socket.send(JSON.stringify({
+          v: 1, id: makeId(), type: 'sync',
+          to: null, groupId: null,
+          body: { sinceSeq: getSinceSeq ? getSinceSeq() : 0 },
+          ts: Date.now(),
+        }));
         setStatus('online');            // logged in, ready to chat
       } else if (msg.type === 'ack') {
         const waiting = pendingAcks.get(msg.body.id);
