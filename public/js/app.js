@@ -592,17 +592,20 @@ function sendTimedMessage(i) {
 
 let renderQueued = false;
 
-// Redraws on the next animation frame. Many messages arriving at once (a sync
-// after being offline) cause only one redraw.
+// Redraws the screen 16 ms later (about one screen frame). Many messages
+// arriving at once (a sync after being offline) cause only one redraw.
+// A timer is used instead of requestAnimationFrame because browsers pause
+// animation frames in background tabs, and then the "(3) Chat" unread count
+// in the tab title would only update once you came back.
 function render() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => {
+  setTimeout(() => {
     renderQueued = false;
     renderList();
     if (currentKey) renderChat();
     updateTitle();
-  });
+  }, 16);
 }
 
 // The browser tab title shows the total unread count, e.g. "(3) Chat".
