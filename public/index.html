@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<!--
+  index.html (Justin): the one page every phone opens at http://<laptop-ip>:3000.
+  It holds every screen of the app; app.js shows one at a time:
+    #auth-screen   log in / register, and pick the protocol (WS or SSE)
+    #list-screen   all conversations (one per person, one per group)
+    #chat-screen   the messages of one conversation and the text box
+  plus three bottom sheets: new chat, new group, and settings (protocol switch,
+  latency stats, the near/far Wi-Fi test, log out).
+  No text from the network is ever put in this file's HTML; app.js only uses
+  textContent, so a message can't inject HTML or scripts.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0f766e">
+  <title>Chat</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- ============ Log in / register ============ -->
+  <section id="auth-screen" class="screen auth" hidden>
+    <div class="auth-card">
+      <div class="logo" aria-hidden="true">💬</div>
+      <h1>CSEN 503 Chat</h1>
+      <p class="muted">Real-time messaging over the local Wi-Fi</p>
+
+      <div class="segmented" role="tablist" aria-label="Log in or register">
+        <button type="button" role="tab" data-auth-mode="login" aria-selected="true">Log in</button>
+        <button type="button" role="tab" data-auth-mode="register" aria-selected="false">Register</button>
+      </div>
+
+      <form id="auth-form" novalidate>
+        <label class="field">
+          <span>Username</span>
+          <input id="auth-username" name="username" autocomplete="username" autocapitalize="none"
+                 spellcheck="false" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}">
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="auth-password" name="password" type="password" autocomplete="current-password"
+                 required minlength="4">
+        </label>
+
+        <div class="field">
+          <span>Protocol</span>
+          <div class="segmented small" role="radiogroup" aria-label="Protocol">
+            <button type="button" role="radio" data-protocol="ws">WebSocket</button>
+            <button type="button" role="radio" data-protocol="sse">HTTP + SSE</button>
+          </div>
+        </div>
+
+        <p id="auth-error" class="error-text" role="alert" hidden></p>
+        <button id="auth-submit" class="btn primary wide" type="submit">Log in</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============ Conversation list ============ -->
+  <section id="list-screen" class="screen" hidden>
+    <header class="topbar">
+      <div class="topbar-title">
+        <h2>Chats</h2>
+        <span id="me-label" class="muted small"></span>
+      </div>
+      <button id="status-pill" class="status-pill" type="button" aria-label="Connection status, open settings">
+        <span class="dot"></span><span class="status-text">offline</span><span class="proto"></span>
+      </button>
+      <button id="open-settings" class="icon-btn" type="button" aria-label="Settings">⚙︎</button>
+    </header>
+
+    <ul id="convo-list" class="convo-list"></ul>
+    <div id="empty-list" class="empty" hidden>
+      <p>No conversations yet.</p>
+      <p class="muted small">Tap <b>+</b> to message someone or start a group.</p>
+    </div>
+
+    <div class="fab-wrap">
+      <button id="fab" class="fab" type="button" aria-label="New chat or group">+</button>
+      <div id="fab-menu" class="fab-menu" hidden>
+        <button type="button" id="new-chat-btn">👤 New chat</button>
+        <button type="button" id="new-group-btn">👥 New group</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ One conversation ============ -->
+  <section id="chat-screen" class="screen" hidden>
+    <header class="topbar">
+      <button id="back-btn" class="icon-btn" type="button" aria-label="Back to chats">‹</button>
+      <div id="chat-avatar" class="avatar small"></div>
+      <div class="topbar-title grow">
+        <h2 id="chat-title"></h2>
+        <span id="chat-subtitle" class="muted small"></span>
+      </div>
+      <span id="chat-status-dot" class="conn-dot" title="Connection"></span>
+    </header>
+
+    <div id="offline-banner" class="banner" hidden>Offline: messages wait in the outbox and send when you're back.</div>
+
+    <main id="messages" class="messages" aria-live="polite"></main>
+
+    <form id="composer" class="composer" autocomplete="off">
+      <textarea id="composer-input" rows="1" placeholder="Message" maxlength="2000" enterkeyhint="send"></textarea>
+      <button id="send-btn" class="send-btn" type="submit" aria-label="Send">➤</button>
+    </form>
+  </section>
+
+  <!-- ============ Bottom sheets ============ -->
+  <div id="sheet-backdrop" class="backdrop" hidden></div>
+
+  <form id="new-chat-sheet" class="sheet" hidden>
+    <div class="sheet-handle"></div>
+    <h3>New chat</h3>
+    <label class="field">
+      <span>Username</span>
+      <input id="new-chat-username" autocapitalize="none" spellcheck="false" placeholder="e.g. ramy"
+             pattern="[A-Za-z0-9_]{3,20}" required>
+    </label>
+    <div id="new-chat-suggestions" class="chips"></div>
+    <p id="new-chat-error" class="error-text" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-close-sheet>Cancel</button>
+      <button type="submit" class="btn primary">Open chat</button>
+    </div>
+  </form>
+
+  <form id="new-group-sheet" class="sheet" hidden>
+    <div class="sheet-handle"></div>
+    <h3>New group</h3>
+    <label class="field">
+      <span>Group name</span>
+      <input id="new-group-name" maxlength="40" placeholder="e.g. Networks team" required>
+    </label>
+    <label class="field">
+      <span>Members</span>
+      <input id="new-group-members" autocapitalize="none" spellcheck="false"
+             placeholder="usernames, separated by commas">
+    </label>
+    <div id="new-group-suggestions" class="chips"></div>
+    <p class="muted small">You are added automatically.</p>
+    <p id="new-group-error" class="error-text" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-close-sheet>Cancel</button>
+      <button type="submit" id="new-group-submit" class="btn primary">Create group</button>
+    </div>
+  </form>
+
+  <div id="settings-sheet" class="sheet tall" hidden>
+    <div class="sheet-handle"></div>
+    <h3>Settings</h3>
+
+    <div class="setting-row">
+      <span>Protocol</span>
+      <div class="segmented small" role="radiogroup" aria-label="Protocol">
+        <button type="button" role="radio" data-protocol="ws">WebSocket</button>
+        <button type="button" role="radio" data-protocol="sse">HTTP + SSE</button>
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <span>Message ack time</span>
+      <span id="ack-stats" class="mono small">no messages yet</span>
+    </div>
+
+    <details class="nettest" id="nettest">
+      <summary>Wi-Fi test (near vs far from the router)</summary>
+      <p class="muted small">
+        Stand at one spot and run the test, then move and run it again.
+        It pings the server over HTTP and, if ticked, sends test messages to yourself
+        over the chosen protocol and times their acks.
+      </p>
+      <div class="nettest-grid">
+        <label class="field">
+          <span>Spot</span>
+          <select id="nt-label">
+            <option value="near">Near (same room)</option>
+            <option value="far">Far (other room / walls)</option>
+            <option value="very-far">Very far (edge of Wi-Fi)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Distance (m)</span>
+          <input id="nt-distance" type="number" min="0" step="0.5" inputmode="decimal" placeholder="e.g. 2">
+        </label>
+        <label class="field">
+          <span>Pings</span>
+          <input id="nt-count" type="number" min="5" max="500" value="50" inputmode="numeric">
+        </label>
+        <label class="field check">
+          <input id="nt-chat" type="checkbox" checked>
+          <span>Also send 20 test messages to myself</span>
+        </label>
+      </div>
+      <button id="nt-run" class="btn primary wide" type="button">Run test</button>
+      <p id="nt-progress" class="muted small" hidden></p>
+      <div class="table-wrap">
+        <table id="nt-table" class="nt-table" hidden>
+          <thead>
+            <tr><th>Spot</th><th>m</th><th>Proto</th><th>Avg</th><th>p95</th><th>Jitter</th><th>Loss</th><th>Msg ack</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="nettest-actions">
+        <button id="nt-export" class="btn small" type="button">Show results as text</button>
+        <button id="nt-clear" class="btn small danger" type="button">Clear results</button>
+      </div>
+      <textarea id="nt-export-box" class="export-box mono" rows="6" readonly hidden></textarea>
+    </details>
+
+    <div class="setting-row">
+      <a href="/dashboard" target="_blank" rel="noopener">Server dashboard ↗</a>
+    </div>
+
+    <div class="sheet-actions">
+      <button id="logout-btn" type="button" class="btn danger">Log out</button>
+      <button type="button" class="btn primary" data-close-sheet>Done</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
