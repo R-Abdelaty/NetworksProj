@@ -127,6 +127,12 @@ groups.sendUserGroups(username, (e) => transport.send(e));
 ## For Ramy (reliability)
 
 - `app.js` follows your notes exactly: `rel.attach` before `connect()`, `rel.pending()` shown as 🕓 on load, `rel.onAck` turns it into ✓, and `rel.getStats()` is shown in Settings ("Message ack time"), so you can read your latency on the phones there.
+- **`tests/reliability-test.mjs` doesn't start any more** ("Named export 'createReliability' not found"). Cause: `package.json` now says `"type": "commonjs"`, so Node reads `public/js/reliability.js` as CommonJS. Browsers are fine. A copy run with `"type": "module"` passes all 16 checks. Possible fix (needs Hemida's OK, since `package.json` is Hemida's file): a tiny `public/js/package.json` containing `{ "type": "module" }`.
+- **`tests/perf/latency.js` fails with "Could not log in as lat_a"** once the hub broadcasts presence. `ws.js` calls `hub.connect()` before sending `auth_ok`, so the first frame is a `presence`, and the script treats the first frame as the login reply. Fix: in `connectAs`, ignore frames until one has `type` `auth_ok` or `error`. With that change it ran fine against my test hub (100 messages, ack avg 2.5 ms on localhost).
+
+## Date: 9 December 2026 (test run)
+
+All checked against a stand-in hub: register/login (WS and SSE), wrong password, expired token, DM both ways across WS and SSE, group create from the UI (+ unknown-member error), group messages from 3 users, a member who was offline when the group was made, non-member post rejected (`NOT_MEMBER`), switching WS ↔ SSE mid-chat, server down with both phones sending (all delivered after restart, 0 duplicates in the database), closing one client doesn't affect the other, full history after logging in on another device, and the Wi-Fi test.
 
 ## How to test
 
