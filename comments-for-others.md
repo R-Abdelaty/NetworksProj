@@ -83,3 +83,53 @@ const g   = rel.createMessage({ groupId: someGroupId, body: 'hi all' }); // grou
 ```
 node tests/reliability-test.mjs
 ```
+
+---
+
+# Update: UI, group chat and Wi-Fi metric (Justin)
+
+These messages are from Justin's commits on the `justin/ui` branch (`public/index.html`, `public/css/style.css`, `public/js/app.js`, `public/js/nettest.js`, `server/core/groups.js`, `tests/groups-test.js`, `tests/perf/network-conditions.js`, `docs/justin-section.md`, `README.md`).
+
+Date: 8 December 2026
+
+## For Hemida (hub)
+
+`server/core/groups.js` is ready for the hub. Suggested use inside `onMessage`:
+
+```js
+const groups = require('./groups');
+
+// group_create
+const info = groups.handleGroupCreate(env, sendToUser);   // sends group_info to every member
+sendTo(clientId, ack(env.id, null, Date.now()));          // see note below
+
+// chat with a groupId, BEFORE saveMessage (so non-members can't store anything)
+const recipients = groups.groupRecipients(env.groupId, env.from); // throws NOT_MEMBER
+// ... saveMessage, ack, then sendToUser(each recipient, chatWithSeq)
+
+// sync, BEFORE sending getMessagesSince(...)
+groups.sendUserGroups(username, (e) => transport.send(e));
+```
+
+- Every function throws a `GroupError` with `code` = `BAD_FORMAT`, `UNKNOWN_USER` or `NOT_MEMBER`. Catch it and send back `error { code, message: err.message }`.
+- **Please also send an `ack { id }` to the sender after `group_create`.** Without it, over SSE the `POST /api/messages` waits 10 s and returns 504 (Ahmed's `sse.js` answers the POST when an ack with that id arrives). The app doesn't need the ack itself; it waits for `group_info`.
+- Group messages: send to **every** member, sender included (their other devices need it; the sending phone drops its own copy because of the dedup). Same idea for DMs: send to `to` and to `from`.
+- Presence: when a phone connects, please also send it a `presence {username, online: true}` for each user already online, not only broadcast the new one. Otherwise the green dots are missing for people who were already connected.
+- Please keep `GET /health`: the Wi-Fi test pings it.
+- `index.js` still needs `require('./protocols/ws').attach(server)` and `require('./protocols/sse').attach(app)` (and the upgrade stub removed) for the app to connect.
+- I tested the UI end to end with a throwaway hub doing the above (not committed); DMs, groups, SSE switch, offline outbox and reload history all worked.
+
+## For Ahmed Sheta (transports)
+
+- Nothing needed: `app.js` uses both `createTransport` files as they are, with `getSinceSeq: rel.getLastSeq`.
+- Login in the app: in WS mode it opens a short WebSocket, sends `login`/`register` as the first frame and waits for `auth_ok` (skipping anything else, e.g. presence, which arrives first). In SSE mode it POSTs to `/api/login` / `/api/register`.
+
+## For Ramy (reliability)
+
+- `app.js` follows your notes exactly: `rel.attach` before `connect()`, `rel.pending()` shown as 🕓 on load, `rel.onAck` turns it into ✓, and `rel.getStats()` is shown in Settings ("Message ack time"), so you can read your latency on the phones there.
+
+## How to test
+
+```
+node tests/groups-test.js
+```
