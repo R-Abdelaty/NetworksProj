@@ -32,5 +32,9 @@ real run on the phones.
 | Ack round trip, script over Wi-Fi | TBD | TBD | TBD | TBD |
 | Sender → receiver, script over Wi-Fi | TBD | TBD | TBD | TBD |
 | Ack round trip, on a phone (UI stats) | TBD | TBD | TBD | — |
+| Baseline: ack round trip, same laptop (no Wi-Fi) | 0.3 | 0.1 | 12.1 | 0.5 |
+| Baseline: sender → receiver, same laptop (no Wi-Fi) | 0.4 | 0.1 | 12.2 | 0.6 |
+
+- **Baseline** (10 Dec, 200 messages, real `ws.js` + `db.js`, client on the server laptop): shows the server's own cost (parsing, SQLite insert, forwarding) is well under 1 ms. Any extra time measured over Wi-Fi is the network.
 
 - **Takeaway:** TBD (expected: a few ms; most of it is the Wi-Fi hop, while the SQLite insert is well under 1 ms).
