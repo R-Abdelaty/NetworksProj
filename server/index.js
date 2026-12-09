@@ -34,12 +34,10 @@ app.get('/health', (req, res) => {
   res.json({ ok: true, service: 'csen503-chat-skeleton' });
 });
 
-const server = http.createServer(app);
 
-server.on('upgrade', (req, socket) => {
-  hub.logStubEvent('upgrade_attempt', { url: req.url });
-  socket.destroy();
-});
+const server = http.createServer(app);
+require('./protocols/ws').attach(server);
+require('./protocols/sse').attach(app);
 
 server.listen(PORT, HOST, () => {
   console.log(`[server/index.js] Listening on http://0.0.0.0:${PORT} (LAN access enabled)`);
