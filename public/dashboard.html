@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<!--
+  dashboard.html (Hemida): live server metrics. Open http://<laptop-ip>:3000/dashboard.
+  Every second it fetches GET /api/metrics (JSON from metrics.js) and redraws:
+  open connections per protocol, messages and bytes per second, totals,
+  who is online, and a 60-second chart of messages per second.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server dashboard</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #6b6a66;
+    --border: #e3e2de; --in: #2f7dd1; --out: #1f9e75; --bad: #c8463c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #20201f; --text: #ecebe6; --muted: #9c9a93;
+      --border: #33332f; --in: #6aa8ec; --out: #4cc79d; --bad: #ec7a70;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  #status { font-size: 13px; color: var(--muted); }
+  #status.down { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .label { font-size: 12px; color: var(--muted); }
+  .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 13px; color: var(--muted); font-weight: 400; }
+  .wide { grid-column: 1 / -1; }
+  canvas { width: 100%; height: 160px; display: block; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  #users { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .user { font-size: 13px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); }
+  .empty { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Server dashboard</h1>
+    <span id="status">Connecting…</span>
+  </header>
+
+  <section class="grid">
+    <div class="card"><div class="label">WebSocket connections</div><div class="value" id="ws">0</div></div>
+    <div class="card"><div class="label">SSE connections</div><div class="value" id="sse">0</div></div>
+    <div class="card"><div class="label">Messages in</div><div class="value"><span id="mIn">0</span> <span class="unit">/s</span></div></div>
+    <div class="card"><div class="label">Messages out</div><div class="value"><span id="mOut">0</span> <span class="unit">/s</span></div></div>
+    <div class="card"><div class="label">Bytes in</div><div class="value" id="bIn">0</div></div>
+    <div class="card"><div class="label">Bytes out</div><div class="value" id="bOut">0</div></div>
+    <div class="card"><div class="label">Messages received (total)</div><div class="value" id="total">0</div></div>
+    <div class="card"><div class="label">Uptime</div><div class="value" id="uptime">0s</div></div>
+
+    <div class="card wide">
+      <div class="label">Messages per second, last 60 s</div>
+      <canvas id="chart" aria-label="Messages per second over the last 60 seconds"></canvas>
+      <div class="legend">
+        <span><span class="swatch" style="background:var(--in)"></span>In</span>
+        <span><span class="swatch" style="background:var(--out)"></span>Out</span>
+      </div>
+    </div>
+
+    <div class="card wide">
+      <div class="label">Online users</div>
+      <div id="users"><span class="empty">Nobody yet</span></div>
+    </div>
+  </section>
+</main>
+
+<script>
+  // Last 60 readings of messages per second, for the chart.
+  const history = { in: [], out: [] };
+  const $ = (id) => document.getElementById(id);
+
+  // 1536 -> "1.5 KB/s". In: bytes per second. Out: short text.
+  function formatRate(bytes) {
+    if (bytes < 1024) return Math.round(bytes) + ' B/s';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB/s';
+    return (bytes / 1048576).toFixed(1) + ' MB/s';
+  }
+
+  // 3725 -> "1h 2m". In: seconds. Out: short text.
+  function formatUptime(s) {
+    if (s < 60) return s + 's';
+    if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+    return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+  }
+
+  // Draws the two lines (in, out) on the canvas, scaled to the biggest value.
+  function drawChart() {
+    const canvas = $('chart');
+    const ratio = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * ratio;
+    canvas.height = h * ratio;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(ratio, ratio);
+
+    const styles = getComputedStyle(document.documentElement);
+    const max = Math.max(1, ...history.in, ...history.out);
+    ctx.strokeStyle = styles.getPropertyValue('--border');
+    ctx.beginPath(); ctx.moveTo(0, h - 0.5); ctx.lineTo(w, h - 0.5); ctx.stroke();
+    ctx.fillStyle = styles.getPropertyValue('--muted');
+    ctx.font = '11px system-ui';
+    ctx.fillText(max + ' /s', 4, 12);
+
+    for (const [key, color] of [['in', '--in'], ['out', '--out']]) {
+      const points = history[key];
+      ctx.strokeStyle = styles.getPropertyValue(color);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      points.forEach((v, i) => {
+        const x = (i / 59) * w;
+        const y = h - 2 - (v / max) * (h - 20);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+  }
+
+  // Fetches the numbers once and puts them on the page.
+  async function refresh() {
+    let m;
+    try {
+      const res = await fetch('/api/metrics', { cache: 'no-store' });
+      m = await res.json();
+    } catch {
+      $('status').textContent = 'Server unreachable';
+      $('status').className = 'down';
+      return;
+    }
+    $('status').textContent = 'Live · updated ' + new Date().toLocaleTimeString();
+    $('status').className = '';
+
+    $('ws').textContent = m.activeConnections.ws;
+    $('sse').textContent = m.activeConnections.sse;
+    $('mIn').textContent = m.msgsPerSecIn;
+    $('mOut').textContent = m.msgsPerSecOut;
+    $('bIn').textContent = formatRate(m.bytesPerSecIn);
+    $('bOut').textContent = formatRate(m.bytesPerSecOut);
+    $('total').textContent = m.totalMessages;
+    $('uptime').textContent = formatUptime(m.uptime);
+
+    const users = m.onlineUsers || [];
+    $('users').innerHTML = users.length
+      ? users.map((u) => '<span class="user"></span>').join('')
+      : '<span class="empty">Nobody yet</span>';
+    // textContent (not innerHTML) for names, so a username can't inject HTML
+    $('users').querySelectorAll('.user').forEach((el, i) => { el.textContent = users[i]; });
+
+    history.in.push(m.msgsPerSecIn);
+    history.out.push(m.msgsPerSecOut);
+    if (history.in.length > 60) { history.in.shift(); history.out.shift(); }
+    drawChart();
+  }
+
+  refresh();
+  setInterval(refresh, 1000);
+  window.addEventListener('resize', drawChart);
+</script>
+</body>
+</html>
