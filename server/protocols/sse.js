@@ -28,8 +28,7 @@ function replyError(res, status, code, message) {
   res.status(status).json(serverMessage('error', { code, message }));
 }
 
-// Finds the user from "Authorization: Bearer <token>" (or ?token= for EventSource,
-// which can't send headers). Returns the username or null.
+
 async function userFromRequest(req) {
   const header = req.get('Authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : req.query.token;
@@ -65,7 +64,8 @@ async function handleAuth(req, res, type) {
     if (!ok) return replyError(res, 401, 'AUTH_FAILED', 'Login failed');
 
     const token = await db.createToken(username);
-    res.json(serverMessage('auth_ok', { token, username }));
+    const storedName = await db.userFromToken(token); // the lowercase name the database uses
+    res.json(serverMessage('auth_ok', { token, username: storedName }));
   } catch (err) {
     replyError(res, 400, err.code || 'BAD_FORMAT', err.message);
   }
@@ -131,52 +131,3 @@ async function handleStream(req, res) {
     }
   });
 }
-
-// POST /api/messages with "Authorization: Bearer <token>". Body: one envelope.
-// Answers with the ack envelope once the hub has stored the message.
-async function handleSend(req, res) {
-  const username = await userFromRequest(req);
-  if (!username) return replyError(res, 401, 'AUTH_FAILED', 'Bad or missing token');
-
-  const env = req.body;
-  try {
-    validate(env);
-  } catch (err) {
-    return replyError(res, 400, err.code || 'BAD_FORMAT', err.message);
-  }
-  env.from = username; // never trust "from" sent by the phone
-
-  // The hub sends acks through the sender's open stream, so one must exist
-  const clientId = [...streams].find(([, name]) => name === username)?.[0];
-  if (!clientId) return replyError(res, 409, 'NO_STREAM', 'Open /api/stream first');
-
-  // Wait for the ack; give up after 10 s so the phone can retry
-  waitingPosts.set(env.id, res);
-  setTimeout(() => {
-    if (waitingPosts.get(env.id) === res) {
-      waitingPosts.delete(env.id);
-      replyError(res, 504, 'ACK_TIMEOUT', 'No ack from the server in time');
-    }
-  }, ACK_TIMEOUT_MS);
-
-  try {
-    await hub.onMessage(clientId, env);
-  } catch (err) {
-    console.error('[sse] error handling message:', err);
-    if (waitingPosts.get(env.id) === res) {
-      waitingPosts.delete(env.id);
-      replyError(res, 500, 'SERVER_ERROR', 'Something went wrong');
-    }
-  }
-}
-
-// GET /api/messages?sinceSeq=N with "Authorization: Bearer <token>".
-// Answers with every stored message for this user after seq N.
-async function handleHistory(req, res) {
-  const username = await userFromRequest(req);
-  if (!username) return replyError(res, 401, 'AUTH_FAILED', 'Bad or missing token');
-  const sinceSeq = Number(req.query.sinceSeq || 0);
-  res.json(await db.getMessagesSince(username, sinceSeq));
-}
-
-module.exports = { attach };
