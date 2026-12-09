@@ -51,7 +51,9 @@ const insertUser = db.prepare(
 const selectUser = db.prepare('SELECT username, salt, hash FROM users WHERE username = ?');
 
 // Registers a new user.
-// In: username, password. Out: { ok: true } or { ok: false, error: CODE }.
+// In: username, password.
+// Out: { ok: true, username } with the cleaned (lowercase) name the account is
+// stored under, or { ok: false, error: CODE }.
 // CODE is BAD_USERNAME, BAD_PASSWORD or USERNAME_TAKEN.
 function createUser(username, password) {
   const name = normalize(username);
@@ -63,7 +65,7 @@ function createUser(username, password) {
 
   const salt = crypto.randomBytes(16).toString('hex');
   insertUser.run(name, salt, hashPassword(password, salt), Date.now());
-  return { ok: true };
+  return { ok: true, username: name };
 }
 
 // Checks a login. In: username, password. Out: true if they match.
@@ -238,6 +240,7 @@ function getUserGroups(username) {
 }
 
 module.exports = {
+  normalizeUsername: normalize, // adapters use it so the hub tracks "ramy", never "Ramy"
   createUser, verifyUser, userExists,
   createToken, userFromToken,
   saveMessage, getMessagesSince,
