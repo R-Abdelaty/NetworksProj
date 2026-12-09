@@ -21,6 +21,15 @@ if (DB_PATH !== ':memory:') {
 
 const db = new Database(DB_PATH);
 db.pragma('foreign_keys = ON'); // SQLite ignores REFERENCES unless this is on
+
+// Speed: by default SQLite waits for the disk to confirm EVERY insert
+// (~20 ms each on this laptop, so only ~50 messages/s). WAL ("write-ahead
+// log") appends new rows to a side file and merges them later, and
+// synchronous = NORMAL skips the wait on each insert. Measured: ~3000
+// messages/s and 0.3 ms average ack. A crash of the server process still
+// loses nothing; only a power cut could lose the last few hundred ms.
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
 db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')); // create tables
 
 // ---------------------------------------------------------------------------
