@@ -43,9 +43,10 @@
 
 | Measurement | WebSocket (localhost) | HTTP + SSE (localhost) | WebSocket (Wi-Fi) | HTTP + SSE (Wi-Fi) |
 |---|---|---|---|---|
-| Send → ack, avg (ms) | TBD | TBD | TBD | TBD |
-| Send → receiver, avg (ms) | TBD | TBD | TBD | TBD |
-| Bytes per message, sender side | TBD | TBD | TBD | TBD |
-| Bytes per message, receiver side | TBD | TBD | TBD | TBD |
+| Send → ack, avg (ms) | 1.0 | 3.6 | TBD | TBD |
+| Send → receiver, avg (ms) | 1.3 | 3.8 | TBD | TBD |
+| Bytes per message, sender side | 162.5 | 372.5 | TBD | TBD |
+| Bytes per message, receiver side | 201.5 | 211.0 | TBD | TBD |
 
-- **Takeaway:** TBD
+- **Takeaway (localhost):** even on the same machine, WebSocket was noticeably faster (1.0 ms vs. 3.6 ms to ack, 1.3 ms vs. 3.8 ms to the receiver), because each SSE send is a full HTTP request/response instead of a write onto an already-open socket. Counting the real bytes on the wire (not just the JSON) makes the gap much clearer than our first pass did: WebSocket's sender-side cost (162.5 B) is less than half of SSE's (372.5 B), since every SSE POST repeats the full request line, `Host`, `Content-Type`, `Authorization` and `Content-Length` headers, while a WebSocket frame only adds a few bytes of masking/length overhead. Receiver-side bytes are closer (201.5 vs. 211.0 B) because both protocols are pushing data over a connection that's already open; the small SSE edge there is just its `id:`/`data:` line framing.
+- **Takeaway (Wi-Fi):** TBD — expect both latencies to rise with the real wireless hop, and the relative gap between the protocols to persist or widen, since SSE's extra HTTP overhead now also has to cross a slower link.
