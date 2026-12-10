@@ -128,10 +128,10 @@
 </ul>
 <table>
   <tr><th>Spot</th><th>Distance</th><th>Ping avg</th><th>Ping p95</th><th>Jitter</th><th>Loss</th><th>Ack avg WS</th><th>Ack avg SSE</th></tr>
-  <tr><td>Near (same room)</td><td>2 m</td><td>9.2 ms</td><td>11 ms</td><td>1.2 ms</td><td>0%</td><td>41.1 ms</td><td>51.4 ms</td></tr>
-  <tr><td>Far</td><td>8 m</td><td>13.0 ms</td><td>15 ms</td><td>7.9 ms</td><td>0%</td><td>70.7 ms</td><td>75.3 ms</td></tr>
+  <tr><td>Near (same room, no walls)</td><td>2 m</td><td>9.2 ms</td><td>11 ms</td><td>1.2 ms</td><td>0%</td><td>41.1 ms</td><td>51.4 ms</td></tr>
+  <tr><td>Far (2 walls)</td><td>8 m</td><td>13.0 ms</td><td>15 ms</td><td>7.9 ms</td><td>0%</td><td>70.7 ms</td><td>75.3 ms</td></tr>
 </table>
-<ul><li><b>Explanation:</b> farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. Most packets still arrive quickly (ping average 9.2 → 13.0 ms), but some are delayed a lot: jitter grew about 6.5× and the slowest pings went from under 81 ms to 251–363 ms. Nothing was lost at either spot. Chat acks are slower than pings (they also pass through the protocol, the SQLite insert and the outbox) and rose from 41–51 to 71–75 ms. SSE was slower than WebSocket at both spots (+10 ms near, +5 ms far).</li></ul>
+<ul><li><b>Explanation:</b> farther from the router and through 2 walls the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. Most packets still arrive quickly (ping average 9.2 → 13.0 ms), but some are delayed a lot: jitter grew about 6.5× and the slowest pings went from under 81 ms to 251–363 ms. Nothing was lost at either spot. Chat acks are slower than pings (they also pass through the protocol, the SQLite insert and the outbox) and rose from 41–51 to 71–75 ms. SSE was slower than WebSocket at both spots (+10 ms near, +5 ms far).</li></ul>
 
 <h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta, <code>tests/perf/compare.js</code>)</h3>
 <ul><li><b>Method:</b> two test accounts (one sender, one receiver) send 20 messages one at a time over each protocol, same short payload; we time send → ack and send → receiver and count the real bytes on the wire (JSON plus WebSocket frame header, or plus the HTTP request line and headers / SSE event framing). Localhost: run on the server laptop. Wi-Fi: the phone's Wi-Fi test near the router (Metric 3).</li></ul>
