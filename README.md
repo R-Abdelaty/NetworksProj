@@ -12,7 +12,7 @@ messages, offline catch-up, accounts with persistent history, and a live server 
 
 ## Run it
 
-Needs Node.js 20 or newer.
+Needs Node.js 20 or newer (the performance scripts in `tests/perf/` need Node.js 22 or newer, for the built-in WebSocket).
 
 ```
 npm install
@@ -50,7 +50,7 @@ node tests/hub-test.js           # Hemida: routing, acks, duplicates, disconnect
 node tests/groups-test.js        # Justin: group creation, membership, sync
 ```
 
-Performance scripts (server running; use the laptop's IP instead of `localhost` to include Wi-Fi):
+Performance scripts (Node.js 22+, server running; use the laptop's IP instead of `localhost` to include Wi-Fi):
 
 ```
 node tests/perf/latency.js localhost:3000 200                    # Ramy: latency
