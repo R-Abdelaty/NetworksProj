@@ -43,7 +43,6 @@ real run on the phones.
 |---|---|---|---|---|
 | Ack round trip, over Wi-Fi | 83.3 | 4.6 | 546.3 | 247.6 |
 | Sender → receiver, over Wi-Fi | 84.9 | 4.7 | 550.9 | 247.7 |
-| Ack round trip, on a phone near the router (WebSocket) | ~10 | ~4 | ~60 | ~20 |
 | Baseline: ack round trip, same machine (no Wi-Fi) | 0.3 | 0.1 | 12.1 | 0.5 |
 | Baseline: sender → receiver, same machine (no Wi-Fi) | 0.4 | 0.1 | 12.2 | 0.6 |
 
