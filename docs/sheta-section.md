@@ -13,7 +13,7 @@
 - **Login rule:** the first frame must be `register`, `login` or `auth {token}`. Anything else gets `AUTH_FAILED` and the connection is closed.
 - **Sending:** the phone writes a frame; the server answers with an `ack` on the same connection. The client matches each ack to its message by `id`.
 - **Receiving:** the server pushes `chat`, `presence` and `group_info` down the same connection the moment they happen.
-- **Liveness:** the server pings every 15 s. A phone that hasn't answered by the next round is dropped (dead phones are detected within 30 s) and the hub is told, so presence updates.
+- **Liveness:** the server pings every 5 s. A phone that hasn't answered by the next round is dropped (within 5–10 s) and the hub is told, so presence updates.
 - **Reconnect:** the client retries every 2 s. After `auth_ok` it sends `sync {sinceSeq}` before reporting "online", so missed messages arrive first and the outbox is re-sent after.
 - **Fault isolation:** errors are caught per connection; one misbehaving phone cannot crash the server or other clients.
 
