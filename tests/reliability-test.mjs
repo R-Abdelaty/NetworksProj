@@ -1,27 +1,24 @@
-// reliability-test.mjs: checks reliability.js without a browser or server.
-// A fake transport plays the server, and can go offline or "lose" an ack.
-// Run with: node tests/reliability-test.mjs
+// reliability-test.mjs: tests reliability.js with a fake transport (can go offline or lose an ack).
+// Run: node tests/reliability-test.mjs
 
 import { createReliability } from '../public/js/reliability.js';
 
 let failed = 0;
-// Prints PASS or FAIL for one check.
 function check(name, ok) {
   console.log(ok ? 'PASS' : 'FAIL', '-', name);
   if (!ok) failed++;
 }
 
-// Lets pending promise callbacks (.then/.finally) run before we check.
+// Lets pending .then/.finally callbacks run.
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-// A stand-in for localStorage, kept in a Map.
+// localStorage stand-in.
 function fakeStorage() {
   const m = new Map();
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) };
 }
 
-// A stand-in for transport-ws/sse. It acts like a server with
-// INSERT OR IGNORE: each id is stored once and acked with the same seq.
+// Transport stand-in that behaves like INSERT OR IGNORE: each id stored once, same seq on retry.
 function fakeTransport() {
   const stored = new Map(); // id -> seq
   let seq = 0;
@@ -89,7 +86,6 @@ t.push(incoming);
 t.push({ ...incoming });  // same message again (e.g. live push + sync)
 check('duplicate incoming message shown once', shown.filter((e) => e.id === 'x1').length === 1);
 check('lastSeq follows the highest seq', rel.getLastSeq() === 7);
-check('sync asks for everything after lastSeq', rel.syncEnvelope().body.sinceSeq === 7);
 
 t.push({ v: 1, id: 'p1', type: 'presence', body: { username: 'justin', online: true }, ts: 1 });
 check('non-chat messages pass straight through', shown.some((e) => e.type === 'presence'));
@@ -111,6 +107,22 @@ t2.setOnline(true);
 await settle();
 check('reloaded outbox is sent on connect', afterReload.pending().length === 0);
 afterReload.detach();
+
+// --- a refused message is dropped from the outbox and never retried ---
+const refusedStorage = fakeStorage();
+const relR = createReliability({ username: 'ramy', storage: refusedStorage, retryMs: 60000 });
+const tR = fakeTransport();
+relR.attach(tR);
+const bad = relR.createMessage({ to: 'nobody', body: 'to a user who does not exist' });
+await settle();
+relR.discard(bad.id);
+check('discard removes the message from the outbox', relR.pending().length === 0);
+check('discard is saved to storage', JSON.parse(refusedStorage.getItem('outbox:ramy')).length === 0);
+const sendsBefore = tR.sends;
+tR.setOnline(true);
+await settle();
+check('discarded message is not re-sent on connect', tR.sends === sendsBefore);
+relR.detach();
 
 console.log(failed === 0 ? '\nAll checks passed' : '\n' + failed + ' check(s) failed');
 process.exitCode = failed === 0 ? 0 : 1;

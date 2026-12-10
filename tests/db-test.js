@@ -1,17 +1,14 @@
-// db-test.js: checks db.js against a throwaway in-memory database, so the
-// real data/chat.db is never touched. Run with: node tests/db-test.js
+// db-test.js: tests db.js on an in-memory database. Run: node tests/db-test.js
 
-process.env.CHAT_DB = ':memory:'; // must be set before db.js is loaded
+process.env.CHAT_DB = ':memory:'; // before db.js loads
 const db = require('../server/store/db');
 
 let failed = 0;
-// Prints PASS or FAIL for one check.
 function check(name, ok) {
   console.log(ok ? 'PASS' : 'FAIL', '-', name);
   if (!ok) failed++;
 }
 
-// Builds a chat envelope like the hub would hand to saveMessage.
 function chat(id, from, to, groupId, body) {
   return { v: 1, id, type: 'chat', from, to, groupId, body, ts: Date.now() };
 }
