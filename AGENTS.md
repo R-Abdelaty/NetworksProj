@@ -97,7 +97,7 @@ Every message is **one JSON object**:
 - URL: `ws://<host>:3000/ws`
 - **One WebSocket text frame = one JSON envelope.**
 - The first frame must be `login`/`register`, or an auth frame `{type:"auth", body:{token}}`. Anything else before auth → `error AUTH_FAILED` and close.
-- Heartbeat: the server pings every 15 s and drops clients that don't answer within 30 s.
+- Heartbeat: the server pings every 5 s and drops a client that misses a ping (within 5–10 s).
 
 ### Protocol B: HTTP + Server-Sent Events
 - **Send:** `POST /api/messages`, JSON body = envelope, header `Authorization: Bearer <token>` → response body = `ack` envelope.
@@ -110,6 +110,7 @@ Every message is **one JSON object**:
   ```
   Using `seq` as the SSE event `id` means the browser sends `Last-Event-ID` automatically when it reconnects. The server treats that as `sync {sinceSeq}`.
 - **Sync:** `GET /api/messages?sinceSeq=N` is also available.
+- **Heartbeat:** plain SSE has no server-initiated ping, so the client sends `POST /api/heartbeat` every 4 s while its stream is open; the server drops a stream it hasn't heard from (heartbeat or message) in 12 s.
 
 The client page has a **toggle (WS / SSE)** so both can be demoed and measured.
 
