@@ -9,7 +9,7 @@ const hub = require('../core/hub');
 const db = require('../store/db');
 
 const ACK_TIMEOUT_MS = 10000;        // give up on a POST if no ack comes back in 10 s
-const KEEPALIVE_MS = 5000;           // write a comment this often so idle streams don't time out
+const KEEPALIVE_MS = 15000;          // write a comment this often so idle streams don't time out
 const HEARTBEAT_CHECK_MS = 5000;     // how often we look for a dead stream
 const HEARTBEAT_TIMEOUT_MS = 12000;  // a stream that hasn't heartbeated in this long is dead
 

@@ -23,6 +23,7 @@
 - **Ack path:** the hub sends acks through the user's own open stream; the adapter catches each ack and returns it as the answer to the matching POST. A sender therefore needs its own open stream too, not just the receiver. If no ack comes within 10 s the POST fails (504) and the client's outbox retries.
 - **Reconnect:** `EventSource` reconnects by itself and sends `Last-Event-ID` (the last `seq` it saw); the server treats that as `sync`. When our client reopens the stream itself it passes `sinceSeq` in the URL.
 - **Keep-alive:** a comment line every 15 s stops idle streams from being cut.
+- **Liveness:** unlike WebSocket, plain SSE gives the server no way to tell a connection died without a proper close (no FIN/RST, e.g. a phone going into airplane mode) — writing to a dead socket usually doesn't error for a long time. So the client sends `POST /api/heartbeat` every 4 s while its stream is open, and the server drops any stream it hasn't heard a heartbeat (or a message) from in 12 s, same as WebSocket's ping/pong does for Protocol A.
 - **History:** `GET /api/messages?sinceSeq=N` returns stored messages directly.
 
 ## Design comparison
@@ -34,6 +35,7 @@
 | Ack | Frame on the same socket | Response to the POST |
 | Catch-up after reconnect | Our code: retry every 2 s, then `sync` | Built into the browser: `Last-Event-ID` |
 | Debugging | Needs a WebSocket client | Plain HTTP: works with `curl` and through proxies |
+| Dead-connection detection | Built into the protocol: ping/pong | Added by us: `/api/heartbeat` + a server-side timeout, since plain SSE has no equivalent |
 
 ## Performance metric: protocol comparison
 - **What:** for the same messages, compare (a) latency from send to `ack`, (b) latency from send to the receiver getting it, and (c) real bytes on the wire per message, WebSocket vs SSE.
