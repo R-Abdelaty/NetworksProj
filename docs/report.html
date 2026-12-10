@@ -130,15 +130,16 @@
 </table>
 <ul><li><b>Explanation</b> <span class="tbd">(to confirm with the numbers)</span>: farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. The average grows a little; p95, jitter and loss grow much more. Our outbox + ack + retry hide any loss from the user: it only shows up as extra delay.</li></ul>
 
-<h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta)</h3>
-<ul><li><b>Method:</b> the same N messages, one at a time, same payload, same two devices and Wi-Fi, once over each protocol; we time send → ack and send → receiver and count bytes on the wire per message.</li></ul>
+<h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta, <code>tests/perf/compare.js</code>)</h3>
+<ul><li><b>Method:</b> two test accounts (one sender, one receiver) send 20 messages one at a time over each protocol, same short payload; we time send → ack and send → receiver and count the JSON bytes of each message. Baseline run on the server laptop (localhost).</li></ul>
 <table>
   <tr><th>Measurement</th><th>WebSocket</th><th>HTTP + SSE</th></tr>
-  <tr class="tbd"><td>Send → ack, avg (ms)</td><td>TBD</td><td>TBD</td></tr>
-  <tr class="tbd"><td>Send → receiver, avg (ms)</td><td>TBD</td><td>TBD</td></tr>
-  <tr class="tbd"><td>Bytes per message, sender / receiver side</td><td>TBD</td><td>TBD</td></tr>
+  <tr><td>Send → ack, avg (ms)</td><td>0.9</td><td>4.0</td></tr>
+  <tr><td>Send → receiver, avg (ms)</td><td>1.1</td><td>4.2</td></tr>
+  <tr><td>JSON bytes per message, sent / received</td><td>154.5 / 197.1</td><td>154.5 / 196.7</td></tr>
+  <tr class="tbd"><td>Over Wi-Fi: send → ack / send → receiver</td><td>TBD</td><td>TBD</td></tr>
 </table>
-<ul><li><b>Explanation</b> <span class="tbd">(to confirm with the numbers)</span>: WebSocket sends fewer bytes and gets acks faster, because every SSE send is a whole HTTP request with headers. Receive latency is close for both, since both push over a connection that is already open.</li></ul>
+<ul><li><b>Explanation:</b> WebSocket is about 4× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. The JSON is the same for both (received is larger because the server adds <code>seq</code> and <code>serverTs</code>); SSE also pays HTTP headers on every send, not counted here. Over Wi-Fi each extra HTTP round trip costs more, so the gap should widen.</li></ul>
 
 </body>
 </html>

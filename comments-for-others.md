@@ -22,13 +22,6 @@ The rebuild command is at the top of `docs/report.html`.
   **Suggestion:** add `rel.discard(id)` that removes one message from the outbox (and saves). `app.js` already calls
   `rel.discard(id)` if it exists, so nothing else needs to change.
 
-## For Ahmed Sheta (tests/perf/compare.js)
-
-- Lines 130 and 213 send `body: { text: 'perf test #' + i }`. The hub only accepts a chat body that is a **string**
-  of 1–2000 characters, so every test message is refused with `BAD_FORMAT` and never acked: the run waits out the
-  timeout for each message and gets no measurements. Fix: `envelope('chat', null, receiverCreds.username, 'perf test #' + i)`.
-- Metric 4 in the report (WS vs SSE) is still TBD until this runs.
-
 ---
 
 # Update: fixes after the server adapters landed (Ramy)
