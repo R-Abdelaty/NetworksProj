@@ -2,18 +2,43 @@
 
 Team: Hemida · Ramy Ahmed · Ahmed Sheta · Justin
 
-One laptop runs the server; every phone on the same Wi-Fi opens the chat page in its browser.
-The contracts every part follows (message envelope, protocols, module interfaces) are in [AGENTS.md](AGENTS.md).
+A real-time chat for phones on the same Wi-Fi. One laptop runs the Node.js server; every phone opens
+the chat page in its browser. Phones can chat one-to-one or in groups, over either of two
+application-layer protocols (WebSocket, or HTTP + Server-Sent Events), with no lost or duplicated
+messages, offline catch-up, accounts with persistent history, and a live server dashboard.
+
+- **Report (3 pages):** [docs/report.pdf](docs/report.pdf) (source: [docs/report.html](docs/report.html))
+- **Shared contracts** (message envelope, protocols, module interfaces): [AGENTS.md](AGENTS.md)
 
 ## Run it
+
+Needs Node.js 20 or newer.
 
 ```
 npm install
 npm start
 ```
 
-Then on each phone open `http://<laptop-LAN-IP>:3000` (find the IP with `ipconfig` on Windows or `ipconfig getifaddr en0` on macOS).
-If phones can't connect, allow Node through the laptop's firewall for private networks.
+The server prints the address to open, e.g. `Phones: http://192.168.1.20:3000`.
+Open it on each phone (same Wi-Fi as the laptop). The live dashboard is at `/dashboard`.
+
+- If phones can't connect, allow Node through the laptop's firewall for **private** networks.
+- Some hotspots block devices from reaching each other ("client isolation"); use a router or hotspot that doesn't.
+- Before a demo, set every phone's auto-lock to 10 minutes so a locked screen doesn't drop its connection.
+- Data is stored in `data/chat.db` (created on first start). Delete it to start from an empty database.
+
+## Folder layout
+
+```
+server/index.js         starts Express + HTTP server on port 3000, /health, /api/metrics, /dashboard
+server/core/            hub.js (connections, routing, acks), groups.js (group chat), metrics.js (live numbers)
+server/protocols/       codec.js (envelope checks), ws.js (Protocol A), sse.js (Protocol B)
+server/store/           db.js + schema.sql (SQLite: users, tokens, messages, groups)
+public/                 the phone app: index.html, css/, js/ (app.js UI, reliability.js outbox,
+                        transport-ws.js / transport-sse.js, nettest.js Wi-Fi test), dashboard.html
+tests/                  unit tests; tests/perf/ one performance script per member
+docs/                   the report and each member's section
+```
 
 ## Tests
 
@@ -21,24 +46,47 @@ If phones can't connect, allow Node through the laptop's firewall for private ne
 node tests/db-test.js            # Ramy: database, auth, duplicates, sync
 node tests/reliability-test.mjs  # Ramy: client outbox, retry, dedup
 node tests/codec-test.js         # Ahmed Sheta: envelope encode/decode
+node tests/hub-test.js           # Hemida: routing, acks, duplicates, disconnects
 node tests/groups-test.js        # Justin: group creation, membership, sync
 ```
 
-Performance scripts are in `tests/perf/`, one per person.
+Performance scripts (server running; use the laptop's IP instead of `localhost` to include Wi-Fi):
+
+```
+node tests/perf/latency.js localhost:3000 200                    # Ramy: latency
+node tests/perf/scalability.js localhost:3000 100 1,2,4,8        # Hemida: 1/2/4/8 clients
+node tests/perf/compare.js                                       # Ahmed Sheta: WS vs SSE
+node tests/perf/network-conditions.js run localhost:3000 near 100 2   # Justin: near vs far
+```
 
 ---
 
 ## Server core, connections and metrics (Hemida)
 
-_To be written by Hemida._
+Details: [docs/hemida-section.md](docs/hemida-section.md)
+
+- `server/index.js` listens on `0.0.0.0:3000` (every network card), serves `public/`, attaches both protocols, and prints the phone URL.
+- `server/core/hub.js` keeps every live connection (`clientId → {username, transport}`; one user may have several devices). For a `chat` it checks it, saves it, acks the sender, then delivers it to the recipients and the sender's other devices, but **only if it wasn't a duplicate**. For `sync` it sends the user's groups, then every message after `sinceSeq`.
+- A broken connection is caught and dropped on its own; it never affects other phones. `presence offline` is sent only when a user's last connection closes.
+- `server/core/metrics.js` counts connections per protocol and messages/bytes per second. `GET /api/metrics` returns them as JSON; `/dashboard` redraws every second.
 
 ## Reliability, storage and registration (Ramy)
 
-_To be written by Ramy. Draft PDF section: [docs/ramy-section.md](docs/ramy-section.md)._
+Details: [docs/ramy-section.md](docs/ramy-section.md)
+
+- **Accounts:** usernames 3–20 letters/digits/`_` (stored lowercase), passwords hashed with salted `scrypt`, never stored in plain text. Login returns a random token kept in the phone's `localStorage`.
+- **No loss:** each message gets an id on the phone and waits in an **outbox** (`public/js/reliability.js`, saved in `localStorage`) until the server's `ack`; it is re-sent on reconnect and every 5 s.
+- **No duplicates:** the server stores with `INSERT OR IGNORE` on the id, so a retry is stored once and re-acked, not re-delivered. The phone also drops any id it has already shown.
+- **Offline sync / history:** every stored message gets an increasing `seq`. On (re)connect the phone asks for everything after the last `seq` it saw; a new device starts at 0 and gets the full history.
 
 ## Protocols: WebSocket and HTTP + SSE (Ahmed Sheta)
 
-_To be written by Ahmed Sheta._
+Details: [docs/sheta-section.md](docs/sheta-section.md)
+
+- Both protocols carry the same JSON envelope (see AGENTS.md section 2); `server/protocols/codec.js` checks every message.
+- **Protocol A, WebSocket** (`/ws`): one full-duplex connection. The first frame must be `register`, `login` or `auth {token}`. Pings every 15 s drop dead phones.
+- **Protocol B, HTTP + SSE:** sending is `POST /api/messages` (the response is the ack); receiving is one open `GET /api/stream` that pushes `id: <seq>` + `data: <envelope>` events. The browser reconnects by itself and sends `Last-Event-ID`.
+- The phone's transports (`public/js/transport-ws.js`, `transport-sse.js`) have the same functions, so the app switches protocol with a toggle.
 
 ## Mobile UI, group chat and network conditions (Justin)
 
@@ -53,8 +101,11 @@ Draft PDF section: [docs/justin-section.md](docs/justin-section.md).
 2. The **Chats** screen lists one conversation per person and per group, newest first, with unread badges.
    The pill at the top shows the connection (green online, orange connecting, red offline) and the protocol.
 3. Tap **+** → **New chat** (type a username) or **New group** (name + members; you are added automatically).
-4. In a chat, 🕓 next to your message means it is still in the outbox; ✓ means the server stored it.
-   If the phone goes offline, keep typing: the messages send by themselves when it reconnects.
+4. In a chat, 🕓 next to your message means it is still in the outbox; ✓ means the server stored it;
+   a red outline with **Not sent: …** means the server refused it (e.g. no such user).
+   If the phone goes offline, keep typing: the messages send by themselves when it reconnects
+   (the app also reconnects at once when the phone's network comes back).
+   On a phone, Enter adds a new line and ➤ sends; on a computer, Enter sends and Shift+Enter adds a line.
 5. **Settings** (⚙︎): switch protocol, see the average ack time of your messages, run the Wi-Fi test, open the server dashboard, log out.
 
 ### How app.js is built
@@ -65,7 +116,10 @@ Draft PDF section: [docs/justin-section.md](docs/justin-section.md).
   on SSE it POSTs to `/api/login` or `/api/register`. The token is kept in `localStorage`, so a reload logs straight back in.
 - Every chat message goes into a conversation keyed `u:<other user>` or `g:<groupId>`, sorted by server `seq`.
 - Switching WS ↔ SSE: close the old transport, wait for it to go offline, then attach a new one to the same reliability layer.
-- Everything from the network is shown with `textContent`, never `innerHTML`.
+- Everything from the network is shown with `textContent`, never `innerHTML`. Text is sent exactly as typed
+  (no trimming), and each line picks its own direction, so Arabic and English mix correctly.
+- If the server answers a message with `error {code, id}` (unknown user, not a member), the bubble with that id
+  is marked "Not sent" instead of waiting forever.
 
 ### Group chat (server side, `server/core/groups.js`)
 
