@@ -372,7 +372,12 @@ a { color: var(--accent); }
   color: var(--accent-text);
 }
 .msg-sender { font-size: 0.75rem; font-weight: 700; margin-bottom: 2px; }
-.msg-text { white-space: pre-wrap; line-height: 1.35; }
+.msg-text {
+  white-space: pre-wrap;      /* keep new lines, tabs and spaces exactly as typed */
+  line-height: 1.35;
+  unicode-bidi: plaintext;    /* each line picks its own direction: Arabic right-to-left, English left-to-right */
+  text-align: start;
+}
 .msg-meta {
   display: flex;
   justify-content: flex-end;
@@ -383,6 +388,9 @@ a { color: var(--accent); }
 }
 .msg-tick.pending { opacity: 0.8; }
 .msg.mine.pending { opacity: 0.75; }
+/* a message the server refused (e.g. no such user): red outline + reason */
+.msg.mine.failed { background: transparent; color: var(--text); border: 1.5px solid var(--danger); }
+.msg-error { color: var(--danger); font-size: 0.75rem; font-weight: 600; margin-top: 2px; }
 
 /* ---------- composer ---------- */
 
