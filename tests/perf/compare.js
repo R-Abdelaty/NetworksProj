@@ -10,6 +10,9 @@
 //      - bytes sent/received are measured from the raw JSON on the wire.
 //   3. Over HTTP+SSE: same thing, but sending = POST /api/messages,
 //      receiving = reading the open GET /api/stream connection.
+//      (Both the sender and the receiver keep a stream open, because the
+//      server sends the "ack" for a POST back through the sender's own
+//      stream — see server/protocols/sse.js.)
 //   4. Prints an average for each, and a markdown table you can paste
 //      straight into docs/sheta-section.md in place of the TBD values.
 //
@@ -17,13 +20,6 @@
 //   1. Make sure the server is running in another terminal: npm start
 //   2. In a second terminal, from the project folder, run:
 //        node tests/perf/compare.js
-//
-// Notes:
-//   - "receive latency" will show as "no message received (timeout)" until
-//     hub.js actually routes messages to the right user. Ack latency and
-//     byte counts work right now regardless, since the server acks every
-//     message it accepts even before routing is finished.
-//   - N (how many messages) and the server URL are set in CONFIG below.
 
 const crypto = require('crypto');
 const { WebSocket } = require('ws');
@@ -39,6 +35,9 @@ function makeId() {
   return crypto.randomUUID();
 }
 
+// NOTE: for a "chat" message, body must be a plain string (the text itself),
+// per hub.js's handleChat. Other message types (register/login/auth/sync)
+// take an object body.
 function envelope(type, from, to, body) {
   return {
     v: 1,
@@ -47,7 +46,7 @@ function envelope(type, from, to, body) {
     from: from || null,
     to: to || null,
     groupId: null,
-    body: body || {},
+    body,
     ts: Date.now(),
   };
 }
@@ -86,24 +85,24 @@ function fmt(n) {
 
 // ---------- WebSocket protocol test ----------
 
-function wsConnectAndAuth(token, username, password) {
+function wsConnectAndAuth(token) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(CONFIG.wsUrl);
-    socket.on('open', () => {
-      const env = token
-        ? envelope('auth', null, null, { token })
-        : envelope('login', null, null, { username, password });
-      socket.send(JSON.stringify(env));
-    });
-    socket.on('message', (raw) => {
+    function onMsg(raw) {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
       if (msg.type === 'auth_ok') {
+        socket.off('message', onMsg);
         resolve({ socket, token: msg.body.token, username: msg.body.username });
       } else if (msg.type === 'error') {
+        socket.off('message', onMsg);
         reject(new Error('WS auth failed: ' + msg.body.message));
       }
+    }
+    socket.on('open', () => {
+      socket.send(JSON.stringify(envelope('auth', null, null, { token })));
     });
+    socket.on('message', onMsg);
     socket.on('error', reject);
   });
 }
@@ -114,6 +113,7 @@ async function runWsTest(senderCreds, receiverCreds) {
 
   const receiveTimes = new Map(); // message id -> time received
   const receivedBytes = [];
+  const errors = [];
   receiver.socket.on('message', (raw) => {
     const str = raw.toString();
     receivedBytes.push(Buffer.byteLength(str));
@@ -127,7 +127,7 @@ async function runWsTest(senderCreds, receiverCreds) {
   const sentBytes = [];
 
   for (let i = 0; i < CONFIG.messageCount; i++) {
-    const env = envelope('chat', null, receiverCreds.username, { text: 'perf test #' + i });
+    const env = envelope('chat', null, receiverCreds.username, 'perf test #' + i);
     const raw = JSON.stringify(env);
     sentBytes.push(Buffer.byteLength(raw));
 
@@ -139,6 +139,10 @@ async function runWsTest(senderCreds, receiverCreds) {
         if (msg.type === 'ack' && msg.body && msg.body.id === env.id) {
           sender.socket.off('message', onMsg);
           resolve(Date.now());
+        } else if (msg.type === 'error' && msg.body && msg.body.id === env.id) {
+          sender.socket.off('message', onMsg);
+          errors.push(msg.body.message);
+          resolve(null);
         }
       };
       sender.socket.on('message', onMsg);
@@ -159,6 +163,8 @@ async function runWsTest(senderCreds, receiverCreds) {
   sender.socket.close();
   receiver.socket.close();
 
+  if (errors.length) console.log('  (WS server errors seen: ' + errors[0] + ', x' + errors.length + ')');
+
   return {
     ackLatencyAvgMs: mean(ackLatencies),
     receiveLatencyAvgMs: mean(receiveLatencies),
@@ -178,45 +184,51 @@ async function openSseStream(token) {
   let buffer = '';
 
   (async function pump() {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const chunk = decoder.decode(value, { stream: true });
-      buffer += chunk;
-      let idx;
-      while ((idx = buffer.indexOf('\n\n')) !== -1) {
-        const rawEvent = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data: '));
-        if (!dataLine) continue;
-        const json = dataLine.slice('data: '.length);
-        receivedBytes.push(Buffer.byteLength(json));
-        let msg;
-        try { msg = JSON.parse(json); } catch { continue; }
-        if (msg.type === 'chat') receiveTimes.set(msg.id, Date.now());
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        buffer += chunk;
+        let idx;
+        while ((idx = buffer.indexOf('\n\n')) !== -1) {
+          const rawEvent = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data: '));
+          if (!dataLine) continue;
+          const json = dataLine.slice('data: '.length);
+          receivedBytes.push(Buffer.byteLength(json));
+          let msg;
+          try { msg = JSON.parse(json); } catch { continue; }
+          if (msg.type === 'chat') receiveTimes.set(msg.id, Date.now());
+        }
       }
-    }
+    } catch { /* stream cancelled */ }
   })();
 
   return { receiveTimes, receivedBytes, cancel: () => reader.cancel() };
 }
 
 async function runSseTest(senderCreds, receiverCreds) {
-  const stream = await openSseStream(receiverCreds.token);
-  await new Promise((r) => setTimeout(r, 300)); // let the stream register with the hub
+  // The sender also needs its own open stream: the server replies to a POST's
+  // ack through the sender's stream, not in the HTTP response body directly.
+  const senderStream = await openSseStream(senderCreds.token);
+  const receiverStream = await openSseStream(receiverCreds.token);
+  await new Promise((r) => setTimeout(r, 300)); // let both streams register with the hub
 
   const ackLatencies = [];
   const receiveLatencies = [];
   const sentBytes = [];
+  const errors = [];
 
   for (let i = 0; i < CONFIG.messageCount; i++) {
-    const env = envelope('chat', null, receiverCreds.username, { text: 'perf test #' + i });
+    const env = envelope('chat', null, receiverCreds.username, 'perf test #' + i);
     const raw = JSON.stringify(env);
     sentBytes.push(Buffer.byteLength(raw));
 
     const sentAt = Date.now();
     try {
-      await fetch(CONFIG.baseUrl + '/api/messages', {
+      const res = await fetch(CONFIG.baseUrl + '/api/messages', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -224,25 +236,32 @@ async function runSseTest(senderCreds, receiverCreds) {
         },
         body: raw,
       });
-      const ackAt = Date.now();
-      ackLatencies.push(ackAt - sentAt);
+      const data = await res.json();
+      if (res.ok && data.type === 'ack') {
+        ackLatencies.push(Date.now() - sentAt);
+      } else {
+        errors.push(data.body ? data.body.message : JSON.stringify(data));
+      }
     } catch (err) {
-      console.error('SSE send failed:', err.message);
+      errors.push(err.message);
     }
 
     await new Promise((r) => setTimeout(r, 150));
-    if (stream.receiveTimes.has(env.id)) {
-      receiveLatencies.push(stream.receiveTimes.get(env.id) - sentAt);
+    if (receiverStream.receiveTimes.has(env.id)) {
+      receiveLatencies.push(receiverStream.receiveTimes.get(env.id) - sentAt);
     }
   }
 
-  stream.cancel();
+  senderStream.cancel();
+  receiverStream.cancel();
+
+  if (errors.length) console.log('  (SSE server errors seen: ' + errors[0] + ', x' + errors.length + ')');
 
   return {
     ackLatencyAvgMs: mean(ackLatencies),
     receiveLatencyAvgMs: mean(receiveLatencies),
     bytesSentAvg: mean(sentBytes),
-    bytesReceivedAvg: mean(stream.receivedBytes),
+    bytesReceivedAvg: mean(receiverStream.receivedBytes),
   };
 }
 
