@@ -33,9 +33,16 @@ async function connectAs(username) {
     const ws = new WebSocket('ws://' + HOST + '/ws');
     await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
     ws.send(JSON.stringify(envelope(type, { username, password: PASSWORD })));
+    // Wait for the login answer. Other frames (e.g. presence) can arrive
+    // first, so skip anything that isn't auth_ok or error.
     const reply = await new Promise((res) => {
-      ws.onmessage = (e) => res(JSON.parse(e.data));
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'auth_ok' || msg.type === 'error') res(msg);
+      };
+      ws.onclose = () => res({ type: 'error' }); // server hung up instead of answering
     });
+    ws.onclose = null;
     if (reply.type === 'auth_ok') return ws;
     ws.close(); // register failed because the user exists: try login next
   }

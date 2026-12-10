@@ -1,0 +1,10 @@
+# Dependencies (everyone runs npm install locally; this folder shouldn't be in git)
+node_modules/
+
+# Local runtime database (each person's own test data)
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# OS junk
+.DS_Store

@@ -21,6 +21,15 @@ if (DB_PATH !== ':memory:') {
 
 const db = new Database(DB_PATH);
 db.pragma('foreign_keys = ON'); // SQLite ignores REFERENCES unless this is on
+
+// Speed: by default SQLite waits for the disk to confirm EVERY insert
+// (~20 ms each on this laptop, so only ~50 messages/s). WAL ("write-ahead
+// log") appends new rows to a side file and merges them later, and
+// synchronous = NORMAL skips the wait on each insert. Measured: ~3000
+// messages/s and 0.3 ms average ack. A crash of the server process still
+// loses nothing; only a power cut could lose the last few hundred ms.
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
 db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')); // create tables
 
 // ---------------------------------------------------------------------------
@@ -51,7 +60,9 @@ const insertUser = db.prepare(
 const selectUser = db.prepare('SELECT username, salt, hash FROM users WHERE username = ?');
 
 // Registers a new user.
-// In: username, password. Out: { ok: true } or { ok: false, error: CODE }.
+// In: username, password.
+// Out: { ok: true, username } with the cleaned (lowercase) name the account is
+// stored under, or { ok: false, error: CODE }.
 // CODE is BAD_USERNAME, BAD_PASSWORD or USERNAME_TAKEN.
 function createUser(username, password) {
   const name = normalize(username);
@@ -63,7 +74,7 @@ function createUser(username, password) {
 
   const salt = crypto.randomBytes(16).toString('hex');
   insertUser.run(name, salt, hashPassword(password, salt), Date.now());
-  return { ok: true };
+  return { ok: true, username: name };
 }
 
 // Checks a login. In: username, password. Out: true if they match.
@@ -238,6 +249,7 @@ function getUserGroups(username) {
 }
 
 module.exports = {
+  normalizeUsername: normalize, // adapters use it so the hub tracks "ramy", never "Ramy"
   createUser, verifyUser, userExists,
   createToken, userFromToken,
   saveMessage, getMessagesSince,

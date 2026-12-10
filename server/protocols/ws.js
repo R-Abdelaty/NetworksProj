@@ -108,8 +108,10 @@ function handleConnection(socket) {
       return;
     }
 
-    username = name;
+    // Use the name exactly as the database stores it (lowercase), so "Ramy"
+    // and "ramy" are the same person everywhere
     const token = env.type === 'auth' ? env.body.token : await db.createToken(name);
+    username = await db.userFromToken(token);
 
     // Tell the hub this user is online and how to send to this phone
     hub.connect(clientId, username, {

@@ -1,5 +1,54 @@
 # Comments for others
 
+> Newest update first. Older sections are further down.
+
+# Update: fixes after the server adapters landed (Ramy)
+
+These messages are from Ramy's commits on the `ramy/db` branch (`public/js/package.json`, `tests/perf/latency.js`, `server/store/db.js`, `tests/db-test.js`, `docs/ramy-section.md`).
+
+Date: 10 December 2026
+
+## For Ahmed Sheta (ws.js and sse.js): usernames must be lowercase
+
+`db.js` stores usernames in lowercase, but `ws.js` keeps whatever the phone typed. Registering as `Ramy` gives `auth_ok {username: "Ramy"}` and `hub.connect(..., "Ramy", ...)`, while a DM to `ramy` is routed with `sendToUser("ramy")`, so **that user never receives anything**. (I reproduced this with the real `ws.js`.)
+
+Fix in `handleLogin` (ws.js) and `handleAuth` (sse.js):
+
+```js
+// register
+const result = db.createUser(u, password);
+if (result.ok) name = result.username;          // already lowercase
+// login
+if (db.verifyUser(u, password)) name = db.normalizeUsername(u);
+```
+
+Tokens are fine: `userFromToken` already returns the lowercase name.
+
+## For Justin: both issues you found are fixed
+
+- `tests/reliability-test.mjs` runs again. I added `public/js/package.json` with `{ "type": "module" }`. It tells Node that the files in `public/js/` are ES modules (like the browser already treats them). It only affects that folder, so Hemida's root `package.json` stays `commonjs` for the server. Browsers ignore it.
+- `tests/perf/latency.js` now skips `presence` (and any other frame) until it gets `auth_ok` or `error`.
+
+## For Hemida (hub)
+
+I tested `db.js` against Ahmed's real `ws.js` with a throwaway hub that follows AGENTS.md (not committed). All reliability rules hold: the same id sent twice gives 2 acks with the same `seq` and 1 delivery, a phone that was offline gets the message after `sync`, and logging in on a new device with `sync {sinceSeq: 0}` returns the full history. The hub logic I used:
+
+```js
+// chat
+const r = db.saveMessage(env);                              // env.from already set by the adapter
+sendTo(clientId, ack(env.id, r.seq, r.serverTs));            // always ack, also for duplicates
+if (!r.duplicate) { deliver { ...env, seq: r.seq, serverTs: r.serverTs } to recipients }
+// sync
+db.getMessagesSince(username, env.body.sinceSeq).forEach(sendTo);
+```
+
+- `index.js` still needs `require('./protocols/ws').attach(server)` and `require('./protocols/sse').attach(app)`, with the `upgrade` stub removed.
+- Please add a `.gitignore` with `node_modules/` and `data/`.
+
+---
+
+# db.js (first version)
+
 These messages are from Ramy's commits on the `ramy/db` branch (`server/store/schema.sql`, `server/store/db.js`, `tests/db-test.js`).
 
 Date: 5 December 2026

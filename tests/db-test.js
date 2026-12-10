@@ -17,7 +17,8 @@ function chat(id, from, to, groupId, body) {
 }
 
 // --- users and passwords ---
-check('register ramy', db.createUser('Ramy', 'secret1').ok);
+check('register ramy, stored in lowercase', db.createUser('Ramy', 'secret1').username === 'ramy');
+check('normalizeUsername lowercases and trims', db.normalizeUsername('  RaMy ') === 'ramy');
 check('register justin', db.createUser('justin', 'secret2').ok);
 check('register hemida', db.createUser('hemida', 'secret3').ok);
 check('same name in other case is taken', db.createUser('RAMY', 'x1234').error === 'USERNAME_TAKEN');

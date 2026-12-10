@@ -65,7 +65,8 @@ async function handleAuth(req, res, type) {
     if (!ok) return replyError(res, 401, 'AUTH_FAILED', 'Login failed');
 
     const token = await db.createToken(username);
-    res.json(serverMessage('auth_ok', { token, username }));
+    const storedName = await db.userFromToken(token); // the lowercase name the database uses
+    res.json(serverMessage('auth_ok', { token, username: storedName }));
   } catch (err) {
     replyError(res, 400, err.code || 'BAD_FORMAT', err.message);
   }
