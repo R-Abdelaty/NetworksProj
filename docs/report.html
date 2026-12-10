@@ -96,17 +96,18 @@
 </ul>
 
 <h2>5. Performance evaluation</h2>
-<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. Wi-Fi rows are measured from a phone on the same Wi-Fi as the server laptop.</p>
+<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. The Wi-Fi setup of each metric is given with it.</p>
 
 <h3>Metric 1: latency (Ramy, <code>tests/perf/latency.js</code>)</h3>
-<ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver.</li></ul>
+<ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver. Wi-Fi run: server on a desktop PC, script on a laptop, both on home Wi-Fi (2.4 GHz, ~5 m and one wall from the router, so two wireless hops).</li></ul>
 <table>
   <tr><th>Measurement (ms)</th><th>Avg</th><th>Min</th><th>Max</th><th>p95</th></tr>
   <tr><td>Baseline: send → ack</td><td>0.3</td><td>0.1</td><td>12.1</td><td>0.5</td></tr>
   <tr><td>Baseline: send → receiver</td><td>0.4</td><td>0.1</td><td>12.2</td><td>0.6</td></tr>
-  <tr><td>Over Wi-Fi (phone near the router): send → ack</td><td>~10</td><td>~4</td><td>~60</td><td>~20</td></tr>
+  <tr><td>Over Wi-Fi: send → ack</td><td>83.3</td><td>4.6</td><td>546.3</td><td>247.6</td></tr>
+  <tr><td>Over Wi-Fi: send → receiver</td><td>84.9</td><td>4.7</td><td>550.9</td><td>247.7</td></tr>
 </table>
-<ul><li><b>Explanation:</b> parsing, the SQLite insert and forwarding cost well under 1 ms, so nearly all delay a user feels over Wi-Fi is the wireless hop: ~10 ms on a phone vs 0.3 ms on the laptop. The rare 12 ms baseline maximum is a disk flush; the ~60 ms Wi-Fi maximum is a slow wireless frame.</li></ul>
+<ul><li><b>Explanation:</b> parsing, the SQLite insert and forwarding cost well under 1 ms, so nearly all delay a user feels over Wi-Fi is the network. The best Wi-Fi case is ~5 ms, but the average is ~83 ms and p95 ~250 ms: both hops are wireless, and Wi-Fi power saving and link-layer retransmissions delay some packets by hundreds of ms. The rare 12 ms baseline maximum is a disk flush.</li></ul>
 
 <h3>Metric 2: scalability with the number of clients (Hemida, <code>tests/perf/scalability.js</code>)</h3>
 <ul><li><b>Method:</b> N clients (1, 2, 4, 8) in a ring, all at once; each sends 100 messages to the next, each as soon as the previous one is acked. We record ack time, server throughput, and check each message arrived exactly once.</li></ul>
