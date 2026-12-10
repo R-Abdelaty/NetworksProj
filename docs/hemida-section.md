@@ -16,7 +16,7 @@ run on the real Wi-Fi.
 - **Protocol A (WebSocket):** one long-lived TCP connection per phone, opened with an HTTP `Upgrade` and then full-duplex. `index.js` hands Node's HTTP server to `ws.js` so both share port 3000.
 - **Protocol B (HTTP + SSE):** one long-lived TCP connection per phone for the SSE stream (server → phone), plus short HTTP `POST` requests for sending (phone → server).
 - **Many connections at once:** Node's event loop handles every socket in one thread with non-blocking I/O. The hub keeps a `Map` of `clientId → {username, transport}`, and one user may have several connections (two phones).
-- **Heartbeat:** the server pings every WebSocket every 15 s and drops any that didn't answer the previous ping, so phones that vanish without closing are detected within ~30 s. SSE streams get a comment line every 15 s to stay open.
+- **Heartbeat:** the server pings every WebSocket every 15 s and drops any that didn't answer within 30 s, matching `AGENTS.md`, while SSE streams use client heartbeats every 4 s and drop after 12 s+ of silence.
 - **Graceful disconnect:** `hub.disconnect()` never throws and ignores unknown or repeated ids. Every send to a phone is wrapped in `try/catch`, so a broken socket is dropped without affecting anyone else. `presence offline` is only sent when a user's *last* connection closes.
 
 ## Server core (hub)
