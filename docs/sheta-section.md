@@ -39,14 +39,18 @@
 - **What:** for the same messages, compare (a) latency from send to `ack`, (b) latency from send to the receiver getting it, and (c) real bytes on the wire per message, WebSocket vs SSE.
 - **How:** `tests/perf/compare.js <host> <count>` registers two test accounts, then sends N chat messages one at a time over each protocol (same payload, same two accounts), timing each send→ack and send→receive gap. Bytes are counted as they actually appear on the wire: for WebSocket, the JSON payload plus the real frame header (RFC 6455 — client→server frames are masked, +4 bytes; our payload sizes need the 16-bit extended length field, +2 bytes); for SSE, the JSON plus the real HTTP request line and headers we send (`Host`, `Content-Type`, `Authorization`, `Content-Length`) on the way out, and the full `id: N\ndata: {...}` event framing on the way in — not just the JSON by itself.
 - **Setup — localhost (sanity check):** both test accounts on the same machine as the server, one sender and one receiver, 20 messages per protocol, short fixed text payload.
-- **Setup — real Wi-Fi:** TBD — server on one laptop, `compare.js <laptop-ip>:3000` run from a second device on the same Wi-Fi, same message count.
+- **Setup — real Wi-Fi:** phone (Safari) and laptop on the same home Wi-Fi, using the real app, not the script. Ack time read from the app's own Settings screen after chatting back and forth on each protocol — a handful of messages, not a 20-message run like localhost. Bytes aren't re-measured over Wi-Fi since byte count depends on the protocol's framing, not the network, so the localhost numbers apply unchanged.
 
 | Measurement | WebSocket (localhost) | HTTP + SSE (localhost) | WebSocket (Wi-Fi) | HTTP + SSE (Wi-Fi) |
 |---|---|---|---|---|
-| Send → ack, avg (ms) | 1.0 | 3.6 | TBD | TBD |
-| Send → receiver, avg (ms) | 1.3 | 3.8 | TBD | TBD |
-| Bytes per message, sender side | 162.5 | 372.5 | TBD | TBD |
-| Bytes per message, receiver side | 201.5 | 211.0 | TBD | TBD |
+| Send → ack, avg (ms) | 1.0 | 3.6 | 89.8 | 60.2 |
+| Send → receiver, avg (ms) | 1.3 | 3.8 | 89.8 (note 1) | 60.2 (note 1) |
+| Bytes per message, sender side | 162.5 | 372.5 | 162.5 (note 2) | 372.5 (note 2) |
+| Bytes per message, receiver side | 201.5 | 211.0 | 201.5 (note 2) | 211.0 (note 2) |
 
-- **Takeaway (localhost):** even on the same machine, WebSocket was noticeably faster (1.0 ms vs. 3.6 ms to ack, 1.3 ms vs. 3.8 ms to the receiver), because each SSE send is a full HTTP request/response instead of a write onto an already-open socket. Counting the real bytes on the wire (not just the JSON) makes the gap much clearer than our first pass did: WebSocket's sender-side cost (162.5 B) is less than half of SSE's (372.5 B), since every SSE POST repeats the full request line, `Host`, `Content-Type`, `Authorization` and `Content-Length` headers, while a WebSocket frame only adds a few bytes of masking/length overhead. Receiver-side bytes are closer (201.5 vs. 211.0 B) because both protocols are pushing data over a connection that's already open; the small SSE edge there is just its `id:`/`data:` line framing.
-- **Takeaway (Wi-Fi):** TBD — expect both latencies to rise with the real wireless hop, and the relative gap between the protocols to persist or widen, since SSE's extra HTTP overhead now also has to cross a slower link.
+Note 1: the app's Settings screen only reports ack latency, not a separate send→receiver number; on localhost the two were always close to each other (within 0.3 ms), so the ack number is used as the closest available estimate for Wi-Fi receive latency too.
+
+Note 2: bytes per message are a property of the protocol's framing, not the network path, so the localhost measurement applies unchanged over Wi-Fi.
+
+- **Takeaway:** on localhost, WebSocket beats SSE on both latency (1.0 ms vs. 3.6 ms to ack) and bytes (162.5 B vs. 372.5 B sent), because an SSE send is a full HTTP request with headers, where a WebSocket frame is just the JSON plus a few bytes. Receiver-side bytes are close either way (201.5 vs. 211.0 B), since both are writing to a connection that's already open.
+- **Wi-Fi vs. localhost:** both protocols got much slower over real Wi-Fi (1.0 ms → 89.8 ms for WS, 3.6 ms → 60.2 ms for SSE) — the wireless hop costs far more than either protocol's own overhead. SSE was faster than WS here, the opposite of localhost; this run was a handful of manual messages, not a 20-message script run like the localhost test, so it would need a proper rerun with `compare.js` pointed at a real IP to confirm whether that holds.
