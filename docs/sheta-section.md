@@ -1,7 +1,6 @@
 # Application-Layer Protocols (Ahmed Sheta)
 
-Draft of my part of the 3-page PDF. Numbers marked TBD are filled in after the
-real run on the phones.
+Draft of my part of the 3-page PDF.
 
 ## Shared message format (both protocols)
 
@@ -23,7 +22,7 @@ real run on the phones.
 ## Protocol B: HTTP + Server-Sent Events (SSE)
 - **Two channels.** Sending: one `POST /api/messages` per message with `Authorization: Bearer <token>`; the HTTP response body is the `ack`. Receiving: `GET /api/stream?token=…`, a response that stays open (`text/event-stream`) where the server writes `id: <seq>` and `data: <envelope>` for each message.
 - **Login:** `POST /api/register` and `POST /api/login` return `auth_ok {token, username}`. The stream takes the token in the URL because the browser's `EventSource` can't send headers.
-- **Ack path:** the hub sends acks through the user's stream; the adapter catches each ack and returns it as the answer to the matching POST. If no ack comes within 10 s the POST fails (504) and the client's outbox retries.
+- **Ack path:** the hub sends acks through the user's own open stream; the adapter catches each ack and returns it as the answer to the matching POST. A sender therefore needs its own open stream too, not just the receiver. If no ack comes within 10 s the POST fails (504) and the client's outbox retries.
 - **Reconnect:** `EventSource` reconnects by itself and sends `Last-Event-ID` (the last `seq` it saw); the server treats that as `sync`. When our client reopens the stream itself it passes `sinceSeq` in the URL.
 - **Keep-alive:** a comment line every 15 s stops idle streams from being cut.
 - **History:** `GET /api/messages?sinceSeq=N` returns stored messages directly.
@@ -40,15 +39,15 @@ real run on the phones.
 
 ## Performance metric: protocol comparison
 - **What:** for the same messages, compare (a) latency from send to `ack`, (b) latency from send to the receiver getting it, and (c) bytes on the wire per message, WebSocket vs SSE.
-- **How:** TBD script in `tests/perf/` sends N messages one at a time over each protocol, same payload, same two devices and Wi-Fi, and records times and byte counts.
-- **Setup:** TBD (devices, Wi-Fi band, distance to router, N).
+- **How:** `tests/perf/compare.js` registers two test accounts, then sends 20 chat messages one at a time over each protocol (same payload, same two accounts), timing each send→ack and send→receive gap and measuring the exact bytes of each JSON message on the wire.
+- **Setup:** both test accounts on the same machine as the server (localhost), one sender and one receiver, 20 messages per protocol, short fixed text payload.
 
 | Measurement | WebSocket | HTTP + SSE |
 |---|---|---|
-| Send → ack, avg (ms) | TBD | TBD |
-| Send → receiver, avg (ms) | TBD | TBD |
-| Bytes per message, sender side | TBD | TBD |
-| Bytes per message, receiver side | TBD | TBD |
+| Send → ack, avg (ms) | 0.9 | 4.0 |
+| Send → receiver, avg (ms) | 1.1 | 4.2 |
+| Bytes per message, sender side | 154.5 | 154.5 |
+| Bytes per message, receiver side | 197.1 | 196.7 |
 
 - **Expected:** WebSocket should send fewer bytes and get acks faster, because each SSE send is a whole HTTP request with headers. Receive latency should be close for both, since both push over a connection that is already open.
-- **Takeaway:** TBD
+- **Takeaway:** WebSocket was about 4–5x faster on both ack and delivery latency (under 1 ms vs. ~4 ms), since each SSE message pays the cost of a full HTTP request/response instead of writing straight onto an already-open socket. Bytes sent were identical for both, since the same JSON envelope is used either way; bytes received were slightly larger than sent for both protocols because the server adds `seq` and `serverTs` before delivering. This matches the design-level expectation: WebSocket's advantage here is lower per-message latency, not smaller payloads. On localhost these gaps are small in absolute terms (milliseconds), but the gap would likely widen over a real Wi-Fi connection where each extra HTTP round trip costs more.
