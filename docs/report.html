@@ -86,6 +86,7 @@
 <ul>
   <li><b>What:</b> accounts with username + password; full history on any device; nothing lost on server restart.</li>
   <li><b>How / main design decision:</b> passwords are never stored in plain text: a random 16-byte salt per user and <code>scrypt(password, salt)</code>, compared with <code>timingSafeEqual</code>. Login returns a random 256-bit token kept in SQLite (survives restarts) and in the phone's <code>localStorage</code>. All messages live in SQLite (<code>data/chat.db</code>, WAL mode); a new device starts at <code>lastSeq = 0</code>, so its first <code>sync</code> returns the full history.</li>
+  <li><b>Comparison, default SQLite vs WAL</b> (<code>tests/perf/storage.js</code>, 1000 messages saved one at a time on the server's SSD): default mode 264 msgs/s (3.79 ms per save), WAL 3592 msgs/s (0.28 ms), ~14× faster. Default waits for the disk on every save; WAL appends to a log and skips that wait. Cost: a power cut (not a crash) could lose the last few hundred ms.</li>
   <li><b>Limits:</b> no password reset or account deletion; tokens never expire, and logging out only forgets the token on the phone; plain HTTP on the LAN, so passwords cross the Wi-Fi unencrypted.</li>
 </ul>
 <h3>Feature 2: group chat</h3>
@@ -99,7 +100,7 @@
 <p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. The Wi-Fi setup of each metric is given with it.</p>
 
 <h3>Metric 1: latency (Ramy, <code>tests/perf/latency.js</code>)</h3>
-<ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver. Wi-Fi run: server on a desktop PC, script on a laptop, both on home Wi-Fi (2.4 GHz, ~5 m and one wall from the router, so two wireless hops).</li></ul>
+<ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver. Wi-Fi: server on a PC, script on a laptop, both on 2.4 GHz home Wi-Fi, each ~5 m and one wall from the router (two wireless hops).</li></ul>
 <table>
   <tr><th>Measurement (ms)</th><th>Avg</th><th>Min</th><th>Max</th><th>p95</th></tr>
   <tr><td>Baseline: send → ack</td><td>0.3</td><td>0.1</td><td>12.1</td><td>0.5</td></tr>
@@ -107,7 +108,7 @@
   <tr><td>Over Wi-Fi: send → ack</td><td>83.3</td><td>4.6</td><td>546.3</td><td>247.6</td></tr>
   <tr><td>Over Wi-Fi: send → receiver</td><td>84.9</td><td>4.7</td><td>550.9</td><td>247.7</td></tr>
 </table>
-<ul><li><b>Explanation:</b> parsing, the SQLite insert and forwarding cost well under 1 ms, so nearly all delay a user feels over Wi-Fi is the network. The best Wi-Fi case is ~5 ms, but the average is ~83 ms and p95 ~250 ms: both hops are wireless, and Wi-Fi power saving and link-layer retransmissions delay some packets by hundreds of ms. The rare 12 ms baseline maximum is a disk flush.</li></ul>
+<ul><li><b>Explanation:</b> the server (parse, SQLite insert, forward) costs under 1 ms, so the Wi-Fi time is the network. The best case is ~5 ms, but the average is ~83 ms and p95 ~250 ms: both hops are wireless, and Wi-Fi power saving and link-layer retransmissions delay some packets by hundreds of ms. Ack and delivery cross the same hops, so they differ by under 2 ms.</li></ul>
 
 <h3>Metric 2: scalability with the number of clients (Hemida, <code>tests/perf/scalability.js</code>)</h3>
 <ul><li><b>Method:</b> N clients (1, 2, 4, 8) in a ring, all at once; each sends 100 messages to the next, each as soon as the previous one is acked. We record ack time, server throughput, and check each message arrived exactly once.</li></ul>
@@ -122,25 +123,26 @@
 
 <h3>Metric 3: network conditions, near vs far from the router (Justin)</h3>
 <ul>
-  <li><b>Method:</b> on a phone, Settings → <i>Wi-Fi test</i>: at each spot it sends 100 HTTP requests to <code>/health</code> one after another (pure Wi-Fi round trip) and 20 chat messages to itself over the chosen protocol, timing each until its ack. Same from a laptop with <code>tests/perf/network-conditions.js</code>. Loss = no answer within 2 s (pings) or 5 s (acks); jitter = average change between consecutive samples.</li>
+  <li><b>Method:</b> on a phone, Settings → <i>Wi-Fi test</i>: at each spot it sends 100 HTTP requests to <code>/health</code> one after another (pure Wi-Fi round trip) and 20 chat messages to itself over the chosen protocol, timing each until its ack. Loss = no answer within 2 s (pings) or 5 s (acks); jitter = average change between consecutive samples.</li>
+  <li><b>Setup:</b> server on the laptop, an iPhone on the same Wi-Fi; one WebSocket run and one SSE run at each spot (ping columns average both). Raw data in <code>docs/network-conditions.csv</code>. A 12 m run was dropped: the connection cut out while the phone was moving.</li>
 </ul>
 <table>
   <tr><th>Spot</th><th>Distance</th><th>Ping avg</th><th>Ping p95</th><th>Jitter</th><th>Loss</th><th>Ack avg WS</th><th>Ack avg SSE</th></tr>
-  <tr><td>Near (same room, no walls)</td><td>2 m</td><td>~9 ms</td><td>~18 ms</td><td>~4 ms</td><td>0%</td><td>~10 ms</td><td>~16 ms</td></tr>
-  <tr><td>Far (1–2 walls, 1–2 bars)</td><td>12 m</td><td>~25 ms</td><td>~70 ms</td><td>~15 ms</td><td>~1%</td><td>~28 ms</td><td>~38 ms</td></tr>
+  <tr><td>Near (same room)</td><td>2 m</td><td>9.2 ms</td><td>11 ms</td><td>1.2 ms</td><td>0%</td><td>41.1 ms</td><td>51.4 ms</td></tr>
+  <tr><td>Far</td><td>8 m</td><td>13.0 ms</td><td>15 ms</td><td>7.9 ms</td><td>0%</td><td>70.7 ms</td><td>75.3 ms</td></tr>
 </table>
-<ul><li><b>Explanation:</b> farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. The average roughly tripled (~9 → ~25 ms), but the tail grew more: p95 and jitter about 4×, and ~1% of pings were lost. Our outbox + ack + retry hid that loss from the user: no message was lost, it only showed up as extra delay. SSE stayed slower than WebSocket at both spots.</li></ul>
+<ul><li><b>Explanation:</b> farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. Most packets still arrive quickly (ping average 9.2 → 13.0 ms), but some are delayed a lot: jitter grew about 6.5× and the slowest pings went from under 81 ms to 251–363 ms. Nothing was lost at either spot. Chat acks are slower than pings (they also pass through the protocol, the SQLite insert and the outbox) and rose from 41–51 to 71–75 ms. SSE was slower than WebSocket at both spots (+10 ms near, +5 ms far).</li></ul>
 
 <h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta, <code>tests/perf/compare.js</code>)</h3>
-<ul><li><b>Method:</b> two test accounts (one sender, one receiver) send 20 messages one at a time over each protocol, same short payload; we time send → ack and send → receiver and count the JSON bytes of each message. Baseline run on the server laptop (localhost).</li></ul>
+<ul><li><b>Method:</b> two test accounts (one sender, one receiver) send 20 messages one at a time over each protocol, same short payload; we time send → ack and send → receiver and count the real bytes on the wire (JSON plus WebSocket frame header, or plus the HTTP request line and headers / SSE event framing). Localhost: run on the server laptop. Wi-Fi: the phone's Wi-Fi test near the router (Metric 3).</li></ul>
 <table>
   <tr><th>Measurement</th><th>WebSocket</th><th>HTTP + SSE</th></tr>
-  <tr><td>Send → ack, avg (ms)</td><td>0.9</td><td>4.0</td></tr>
-  <tr><td>Send → receiver, avg (ms)</td><td>1.1</td><td>4.2</td></tr>
-  <tr><td>JSON bytes per message, sent / received</td><td>154.5 / 197.1</td><td>154.5 / 196.7</td></tr>
-  <tr><td>Over Wi-Fi (phone near the router): send → ack, avg (ms)</td><td>~10</td><td>~16</td></tr>
+  <tr><td>Localhost: send → ack, avg (ms)</td><td>1.0</td><td>3.6</td></tr>
+  <tr><td>Localhost: send → receiver, avg (ms)</td><td>1.3</td><td>3.8</td></tr>
+  <tr><td>Bytes on the wire per message, sent / received</td><td>162.5 / 201.5</td><td>372.5 / 211.0</td></tr>
+  <tr><td>Wi-Fi, phone 2 m from router: send → ack, avg (ms)</td><td>41.1</td><td>51.4</td></tr>
 </table>
-<ul><li><b>Explanation:</b> WebSocket is about 4× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. The JSON is the same for both (received is larger because the server adds <code>seq</code> and <code>serverTs</code>); SSE also pays HTTP headers on every send, not counted here. Over Wi-Fi the gap widened in milliseconds (~3 → ~6 ms near the router, ~10 ms far from it) but shrank as a ratio (~1.6×), because the shared Wi-Fi delay now dominates both.</li></ul>
+<ul><li><b>Explanation:</b> on localhost WebSocket is about 3.5× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. Sending costs SSE more than twice the bytes (372.5 vs 162.5 B), because every POST repeats the request line and headers; received bytes are close, since both push over an open connection. Over Wi-Fi the gap grew in milliseconds (2.6 → 10.3 ms near the router) but shrank as a ratio (~1.25×), because the Wi-Fi delay shared by both now dominates.</li></ul>
 
 </body>
 </html>
