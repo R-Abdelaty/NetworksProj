@@ -24,7 +24,6 @@
   th { background: #e6e6e6; }
   code { font-family: Consolas, monospace; font-size: 11pt; }
   .sub { color: #444; margin-bottom: 3pt; }
-  .tbd { background: #fff3b0; }
 </style>
 </head>
 <body>
@@ -97,7 +96,7 @@
 </ul>
 
 <h2>5. Performance evaluation</h2>
-<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. The Wi-Fi setup of each metric is given with it.</p>
+<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (e.g. “Wi-Fi test #1 (near)”); one message is 162.5 bytes on the wire over WebSocket and 372.5 over SSE (measured in Metric 4). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. The Wi-Fi setup of each metric is given with it.</p>
 
 <h3>Metric 1: latency (Ramy, <code>tests/perf/latency.js</code>)</h3>
 <ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver. Wi-Fi: server on a PC, script on a laptop, both on 2.4 GHz home Wi-Fi, each ~5 m and one wall from the router (two wireless hops).</li></ul>
@@ -131,7 +130,7 @@
   <tr><td>Near (same room, no walls)</td><td>2 m</td><td>9.2 ms</td><td>11 ms</td><td>1.2 ms</td><td>0%</td><td>41.1 ms</td><td>51.4 ms</td></tr>
   <tr><td>Far (2 walls)</td><td>8 m</td><td>13.0 ms</td><td>15 ms</td><td>7.9 ms</td><td>0%</td><td>70.7 ms</td><td>75.3 ms</td></tr>
 </table>
-<ul><li><b>Explanation:</b> farther from the router and through 2 walls the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. Most packets still arrive quickly (ping average 9.2 → 13.0 ms), but some are delayed a lot: jitter grew about 6.5× and the slowest pings went from under 81 ms to 251–363 ms. Nothing was lost at either spot. Chat acks are slower than pings (they also pass through the protocol, the SQLite insert and the outbox) and rose from 41–51 to 71–75 ms. SSE was slower than WebSocket at both spots (+10 ms near, +5 ms far).</li></ul>
+<ul><li><b>Explanation:</b> farther from the router and through 2 walls the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. Most packets still arrive quickly (ping average 9.2 → 13.0 ms), but some are delayed a lot: jitter grew 6.6× (1.2 → 7.9 ms) and the slowest pings went from under 81 ms to 251–363 ms. Nothing was lost at either spot. Chat acks are slower than pings (they also pass through the protocol, the SQLite insert and the outbox) and rose from 41–51 to 71–75 ms. SSE was slower than WebSocket at both spots (+10.3 ms near, +4.6 ms far).</li></ul>
 
 <h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta, <code>tests/perf/compare.js</code>)</h3>
 <ul><li><b>Method:</b> two test accounts (one sender, one receiver) send 20 messages one at a time over each protocol, same short payload; we time send → ack and send → receiver and count the real bytes on the wire (JSON plus WebSocket frame header, or plus the HTTP request line and headers / SSE event framing). Localhost: run on the server laptop. Wi-Fi: the phone's Wi-Fi test near the router (Metric 3).</li></ul>
@@ -142,7 +141,7 @@
   <tr><td>Bytes on the wire per message, sent / received</td><td>162.5 / 201.5</td><td>372.5 / 211.0</td></tr>
   <tr><td>Wi-Fi, phone 2 m from router: send → ack, avg (ms)</td><td>41.1</td><td>51.4</td></tr>
 </table>
-<ul><li><b>Explanation:</b> on localhost WebSocket is about 3.5× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. Sending costs SSE more than twice the bytes (372.5 vs 162.5 B), because every POST repeats the request line and headers; received bytes are close, since both push over an open connection. Over Wi-Fi the gap grew in milliseconds (2.6 → 10.3 ms near the router) but shrank as a ratio (~1.25×), because the Wi-Fi delay shared by both now dominates.</li></ul>
+<ul><li><b>Explanation:</b> on localhost WebSocket is about 3.5× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. Sending costs SSE more than twice the bytes (372.5 vs 162.5 B), because every POST repeats the request line and headers; received bytes are close, since both push over an open connection. Over Wi-Fi the gap grew in milliseconds (2.6 → 10.3 ms near the router) but shrank as a ratio (1.25×), because the Wi-Fi delay shared by both now dominates.</li></ul>
 
 </body>
 </html>
