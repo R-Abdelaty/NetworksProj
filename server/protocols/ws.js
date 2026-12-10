@@ -1,5 +1,7 @@
 // ws.js: Protocol A on the server. Accepts phone WebSocket connections at /ws,
-// checks who they are, then passes their messages to the hub
+// checks who they are, then passes their messages to the hub.
+// Inputs: raw WebSocket frames from clients, token/credentials for auth, envelopes.
+// Outputs: encoded JSON envelopes over WebSocket and calls to hub connect/onMessage/disconnect.
 
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
@@ -7,15 +9,18 @@ const { encode, decode } = require('./codec');
 const hub = require('../core/hub');
 const db = require('../store/db');
 
-const PING_EVERY_MS = 15000; // AGENTS.md: ping every 15 sec drop after 30 s of silence
+const PING_EVERY_MS = 5000; // Ping every 5s so dead/airplane-mode connections drop within ~5-10s
 
-// Plugs the WebSocket server into Hemida's HTTP server
-// In: the HTTP server from index.js Out: nothing
+/**
+ * Plugs the WebSocket server into Hemida's HTTP server and runs the heartbeat check.
+ * In: the HTTP server from index.js.
+ * Out: nothing.
+ */
 function attach(server) {
   const wss = new WebSocketServer({ server, path: '/ws' });
   wss.on('connection', (socket) => handleConnection(socket));
 
-  // Heartbeat: every 15 sec , drop phones that didn't answer the last ping,
+  // Heartbeat: every 5s, drop phones that didn't answer the last ping,
   // then ping everyone again.
   const timer = setInterval(() => {
     wss.clients.forEach((socket) => {
@@ -30,7 +35,11 @@ function attach(server) {
   wss.on('close', () => clearInterval(timer));
 }
 
-// Builds a message sent by the server itself (like auth_ok or error)
+/**
+ * Builds a message sent by the server itself (like auth_ok or error).
+ * In: type (string) and body (object).
+ * Out: envelope object matching AGENTS.md section 2.
+ */
 function serverMessage(type, body) {
   return {
     v: 1, id: crypto.randomUUID(), type,
@@ -39,7 +48,11 @@ function serverMessage(type, body) {
   };
 }
 
-// Runs once for every phone that connects
+/**
+ * Runs once for every phone that connects.
+ * In: WebSocket client socket.
+ * Out: nothing.
+ */
 function handleConnection(socket) {
   const clientId = crypto.randomUUID(); // a unique name for this one connection
   let username = null;                  // stays null until the phone logs in
@@ -47,7 +60,11 @@ function handleConnection(socket) {
   socket.isAlive = true;
   socket.on('pong', () => { socket.isAlive = true; }); // the phone answered our ping
 
-  // Sends one message to this phone, if the line is still open.
+  /**
+   * Sends one message to this phone, if the line is still open.
+   * In: envelope object.
+   * Out: nothing.
+   */
   function sendTo(env) {
     if (socket.readyState !== socket.OPEN) return;
     try {
@@ -57,7 +74,11 @@ function handleConnection(socket) {
     }
   }
 
-  // Sends an error to this phone. If "hangUp" is true, also closes the line.
+  /**
+   * Sends an error to this phone. If "hangUp" is true, also closes the line.
+   * In: code (string), message (string), hangUp (boolean).
+   * Out: nothing.
+   */
   function sendError(code, message, hangUp) {
     sendTo(serverMessage('error', { code, message }));
     if (hangUp) socket.close();
@@ -88,7 +109,11 @@ function handleConnection(socket) {
     }
   });
 
-  // Handles the first frame: register, login, or auth with a saved token.
+  /**
+   * Handles the first frame: register, login, or auth with a saved token.
+   * In: decoded envelope.
+   * Out: Promise resolving when login handling finishes.
+   */
   async function handleLogin(env) {
     let name = null;
 
