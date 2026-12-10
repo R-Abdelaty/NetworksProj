@@ -43,7 +43,7 @@ run on the real Wi-Fi.
 | 4 | 400 | 0.8 | 2.4 | 4643 | 0 | 0 |
 | 8 | 800 | 3.1 | 4.8 | 2148 | 0 | 0 |
 
-- **Over Wi-Fi** (script run from a second laptop): TBD
+- **Over Wi-Fi** (script run from a second laptop): Not run from a second laptop (no second machine available during testing).
 - **Takeaways:**
   - Latency grows with the number of clients because they share one Node thread: each message waits for the ones ahead of it. Throughput stays in the thousands per second, far above what 4 people typing need.
   - No loss or duplication at any load.
