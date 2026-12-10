@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<!--
+  Source of docs/report.pdf (the 3-page project report). Assembled by Justin
+  from each member's section in docs/*-section.md.
+  Rebuild the PDF after editing (Windows, Edge):
+    "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --no-pdf-header-footer --print-to-pdf="docs\report.pdf" "docs\report.html"
+  Rules from the rubric: 3 pages max, single-spaced, 11-12 pt, headings + bullets.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSEN 503 Real-Time Messaging System - Report</title>
+<style>
+  @page { size: A4; margin: 1.3cm 1.5cm; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11pt; line-height: 1.15; margin: 0; color: #111; }
+  h1 { font-size: 14pt; margin: 0 0 2pt; }
+  h2 { font-size: 12pt; margin: 7pt 0 2pt; border-bottom: 1px solid #999; }
+  h3 { font-size: 11pt; margin: 4pt 0 1pt; }
+  p { margin: 1pt 0; }
+  ul { margin: 1pt 0; padding-left: 14pt; }
+  li { margin: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 3pt 0; font-size: 11pt; break-inside: avoid; }
+  th, td { border: 1px solid #888; padding: 0 4pt; text-align: left; vertical-align: top; }
+  th { background: #e6e6e6; }
+  code { font-family: Consolas, monospace; font-size: 10.5pt; }
+  .sub { color: #444; margin-bottom: 3pt; }
+  .tbd { background: #fff3b0; }
+</style>
+</head>
+<body>
+
+<h1>CSEN 503 Real-Time Messaging System</h1>
+<p class="sub">Team: Hemida (network, transport, server core) · Ramy Ahmed (reliability, storage, accounts) · Ahmed Sheta (protocols) · Justin (mobile UI, group chat). Code and run steps: README.md in the repository.</p>
+
+<h2>1. System overview</h2>
+<ul>
+  <li><b>Topology:</b> one laptop runs a Node.js server; phones on the same Wi-Fi open <code>http://&lt;laptop-ip&gt;:3000</code> in the browser. All devices share one subnet (DHCP from the router), so the access point bridges them at the link layer (802.11) with no extra routing.</li>
+  <li>The server listens on <code>0.0.0.0:3000</code> (every network card); one port serves the page, both protocols and the live dashboard (<code>/dashboard</code>).</li>
+  <li><b>Transport:</b> both protocols run over TCP (ordered, error-checked bytes). Our own ids, acks and sequence numbers handle what TCP cannot: a dropped connection or a phone that is offline.</li>
+  <li><b>Many clients:</b> Node's event loop serves every socket in one thread with non-blocking I/O. The hub keeps <code>clientId → {username, transport}</code>; a user may have several devices. Every send is in <code>try/catch</code>, so a broken socket is dropped without affecting anyone else.</li>
+</ul>
+
+<h2>2. Application-layer protocols</h2>
+<h3>Shared message format (both protocols)</h3>
+<ul>
+  <li>One JSON envelope per message: <code>v</code> (version, 1), <code>id</code> (random 128-bit id made by the sender), <code>type</code>, <code>from</code> (always overwritten by the server with the logged-in user), <code>to</code> (user, or null), <code>groupId</code> (group, or null), <code>body</code>, <code>ts</code> (send time). The server adds <code>seq</code> (increasing number) and <code>serverTs</code> when it stores a message.</li>
+  <li>Types: <code>register</code>, <code>login</code>, <code>auth</code>, <code>auth_ok</code>, <code>chat</code>, <code>ack</code>, <code>sync</code>, <code>group_create</code>, <code>group_info</code>, <code>presence</code>, <code>error</code>.</li>
+  <li>Rules: <code>codec.js</code> checks every message (known type, string id, number ts, exactly one of to/groupId for chat, text 1–2000 chars); a bad one gets <code>error {code, message, id}</code> (<code>BAD_FORMAT</code>, <code>UNKNOWN_USER</code>, <code>NOT_MEMBER</code>, <code>AUTH_FAILED</code>). Every stored chat is answered with <code>ack {id, seq}</code>.</li>
+</ul>
+<h3>Protocol A: JSON over WebSocket (<code>/ws</code>)</h3>
+<ul>
+  <li>One persistent full-duplex TCP connection, opened with an HTTP <code>Upgrade</code>. One text frame = one envelope.</li>
+  <li>The first frame must be <code>register</code>, <code>login</code> or <code>auth {token}</code>; otherwise <code>AUTH_FAILED</code> and the socket is closed.</li>
+  <li>Acks and incoming messages come back on the same socket. The server pings every 15 s and drops a phone that missed a ping (dead phones found within ~30 s).</li>
+  <li>Reconnect: the client retries every 2 s, then sends <code>sync {sinceSeq}</code> before showing "online".</li>
+</ul>
+<h3>Protocol B: HTTP + Server-Sent Events</h3>
+<ul>
+  <li>Sending: <code>POST /api/messages</code> with <code>Authorization: Bearer &lt;token&gt;</code>; the HTTP response body is the <code>ack</code> (504 after 10 s, then the outbox retries).</li>
+  <li>Receiving: one open <code>GET /api/stream?token=…</code> (<code>text/event-stream</code>); each message is written as <code>id: &lt;seq&gt;</code> + <code>data: &lt;envelope&gt;</code>. Login is <code>POST /api/login</code> / <code>/api/register</code>.</li>
+  <li>Reconnect is built into the browser: <code>EventSource</code> sends <code>Last-Event-ID</code>, which the server treats as <code>sync</code>. A comment line every 15 s keeps idle streams open.</li>
+</ul>
+<h3>How the two differ</h3>
+<table>
+  <tr><th></th><th>A: WebSocket</th><th>B: HTTP + SSE</th></tr>
+  <tr><td>Connections per phone</td><td>1 persistent socket</td><td>1 open stream + 1 HTTP request per message sent</td></tr>
+  <tr><td>Direction</td><td>Full duplex</td><td>Stream is server → phone only; phone → server is separate POSTs</td></tr>
+  <tr><td>Overhead per message</td><td>2–6 byte frame header + JSON</td><td>Full HTTP request and response headers + JSON</td></tr>
+  <tr><td>Ack</td><td>Frame on the same socket</td><td>Response to the POST</td></tr>
+  <tr><td>Catch-up after reconnect</td><td>Our code: retry, then <code>sync</code></td><td>Browser built-in: <code>Last-Event-ID</code></td></tr>
+</table>
+<ul>
+  <li>Both adapters give the hub the same <code>transport {kind, send, close}</code>, so routing, storage and reliability are identical and a WS phone can chat with an SSE phone. The phone switches protocol with a toggle without logging out.</li>
+</ul>
+
+<h2>3. Reliability: no loss, no duplicates, offline sync</h2>
+<ul>
+  <li><b>Outbox:</b> a message is saved in the phone's <code>localStorage</code> before sending and stays until its <code>ack</code>. It is re-sent on every reconnect and every 5 s, always with the same id.</li>
+  <li><b>No duplicates:</b> <code>messages.id</code> is UNIQUE and inserts use <code>INSERT OR IGNORE</code>. A retry stores nothing, is re-acked with the original <code>seq</code>, and is not delivered again. The phone also drops any id it has already shown.</li>
+  <li><b>Offline sync:</b> every stored message gets an increasing <code>seq</code>. On each (re)connect the phone sends <code>sync {sinceSeq: lastSeq}</code> and gets every message it missed, with no refresh. The app also reconnects at once when the phone's network comes back (browser <code>online</code> event).</li>
+  <li><b>Exact text:</b> the body is sent as typed (no trimming); JSON escaping keeps <code>\n</code>, tabs, quotes, backslashes and Arabic unchanged. Messages are shown with <code>textContent</code>, never as HTML.</li>
+</ul>
+
+<h2>4. Additional features</h2>
+<h3>Feature 1: registration and persistent storage</h3>
+<ul>
+  <li><b>What:</b> accounts with username + password; full history on any device; nothing lost on server restart.</li>
+  <li><b>How / main design decision:</b> passwords are never stored in plain text: a random 16-byte salt per user and <code>scrypt(password, salt)</code>, compared with <code>timingSafeEqual</code>. Login returns a random 256-bit token kept in SQLite (survives restarts) and in the phone's <code>localStorage</code>. All messages live in SQLite (<code>data/chat.db</code>, WAL mode); a new device starts at <code>lastSeq = 0</code>, so its first <code>sync</code> returns the full history.</li>
+  <li><b>Limits:</b> no password reset or account deletion; tokens never expire, and logging out only forgets the token on the phone; plain HTTP on the LAN, so passwords cross the Wi-Fi unencrypted.</li>
+</ul>
+<h3>Feature 2: group chat</h3>
+<ul>
+  <li><b>What:</b> create a named group of 2+ users; every member gets each group message; offline members get missed ones on reconnect; group messages never mix with one-to-one chats.</li>
+  <li><b>How / main design decision:</b> a group message is a normal <code>chat</code> with <code>groupId</code> set, <b>stored once with one <code>seq</code></b> (not one copy per member) and fanned out at delivery time to every member's live connections. So ack, dedup and sync work exactly like DMs. <code>groups.js</code> checks the request (name 1–40 chars, members exist, creator added) and saves the group in one SQLite transaction; members get <code>group_info</code>. A non-member sender gets <code>NOT_MEMBER</code>. On <code>sync</code> the server sends <code>group_info</code> for each of the user's groups before the missed messages, so a phone that was off at creation still learns the group. The phone keeps a separate log per key: <code>u:&lt;user&gt;</code> or <code>g:&lt;groupId&gt;</code>.</li>
+  <li><b>Limits:</b> members cannot be added or removed after creation, and no one can leave; no admin role; a member's sync returns all of the group's history, even from before they joined (members are fixed at creation, so this never happens today).</li>
+</ul>
+
+<h2>5. Performance evaluation</h2>
+<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. <span class="tbd">Wi-Fi rows (TBD) are measured on the demo hotspot: devices, band and distances to be added.</span></p>
+
+<h3>Metric 1: latency (Ramy, <code>tests/perf/latency.js</code>)</h3>
+<ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver.</li></ul>
+<table>
+  <tr><th>Measurement (ms)</th><th>Avg</th><th>Min</th><th>Max</th><th>p95</th></tr>
+  <tr><td>Baseline: send → ack</td><td>0.3</td><td>0.1</td><td>12.1</td><td>0.5</td></tr>
+  <tr><td>Baseline: send → receiver</td><td>0.4</td><td>0.1</td><td>12.2</td><td>0.6</td></tr>
+  <tr class="tbd"><td>Over Wi-Fi: send → ack / send → receiver</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+</table>
+<ul><li><b>Explanation:</b> parsing, the SQLite insert and forwarding cost well under 1 ms, so nearly all delay a user feels over Wi-Fi is the wireless hop. The rare 12 ms maximum is a disk flush.</li></ul>
+
+<h3>Metric 2: scalability with the number of clients (Hemida, <code>tests/perf/scalability.js</code>)</h3>
+<ul><li><b>Method:</b> N clients (1, 2, 4, 8) in a ring, all at once; each sends 100 messages to the next, each as soon as the previous one is acked. We record ack time, server throughput, and check each message arrived exactly once.</li></ul>
+<table>
+  <tr><th>Clients</th><th>Messages</th><th>Avg ack (ms)</th><th>p95 (ms)</th><th>Throughput (msgs/s)</th><th>Lost</th><th>Duplicates</th></tr>
+  <tr><td>1</td><td>100</td><td>0.3</td><td>0.6</td><td>3030</td><td>0</td><td>0</td></tr>
+  <tr><td>2</td><td>200</td><td>0.8</td><td>1.8</td><td>2548</td><td>0</td><td>0</td></tr>
+  <tr><td>4</td><td>400</td><td>0.8</td><td>2.4</td><td>4643</td><td>0</td><td>0</td></tr>
+  <tr><td>8</td><td>800</td><td>3.1</td><td>4.8</td><td>2148</td><td>0</td><td>0</td></tr>
+</table>
+<ul><li><b>Explanation:</b> ack time grows with clients because all share one Node thread, so each message waits for those ahead of it. Throughput stays in the thousands per second, far above what 4 people typing need, with no loss or duplicates. Before WAL mode the server managed only ~50 msgs/s: it waited for the disk on every insert, so the database, not the network, was the bottleneck.</li></ul>
+
+<h3>Metric 3: network conditions, near vs far from the router (Justin)</h3>
+<ul>
+  <li><b>Method:</b> on a phone, Settings → <i>Wi-Fi test</i>: at each spot it sends 100 HTTP requests to <code>/health</code> one after another (pure Wi-Fi round trip) and 20 chat messages to itself over the chosen protocol, timing each until its ack. Same from a laptop with <code>tests/perf/network-conditions.js</code>. Loss = no answer within 2 s (pings) or 5 s (acks); jitter = average change between consecutive samples.</li>
+</ul>
+<table>
+  <tr><th>Spot</th><th>Distance</th><th>Ping avg</th><th>Ping p95</th><th>Jitter</th><th>Loss</th><th>Ack avg WS</th><th>Ack avg SSE</th></tr>
+  <tr class="tbd"><td>Near</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+  <tr class="tbd"><td>Far</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+</table>
+<ul><li><b>Explanation</b> <span class="tbd">(to confirm with the numbers)</span>: farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. The average grows a little; p95, jitter and loss grow much more. Our outbox + ack + retry hide any loss from the user: it only shows up as extra delay.</li></ul>
+
+<h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta)</h3>
+<ul><li><b>Method:</b> the same N messages, one at a time, same payload, same two devices and Wi-Fi, once over each protocol; we time send → ack and send → receiver and count bytes on the wire per message.</li></ul>
+<table>
+  <tr><th>Measurement</th><th>WebSocket</th><th>HTTP + SSE</th></tr>
+  <tr class="tbd"><td>Send → ack, avg (ms)</td><td>TBD</td><td>TBD</td></tr>
+  <tr class="tbd"><td>Send → receiver, avg (ms)</td><td>TBD</td><td>TBD</td></tr>
+  <tr class="tbd"><td>Bytes per message, sender / receiver side</td><td>TBD</td><td>TBD</td></tr>
+</table>
+<ul><li><b>Explanation</b> <span class="tbd">(to confirm with the numbers)</span>: WebSocket sends fewer bytes and gets acks faster, because every SSE send is a whole HTTP request with headers. Receive latency is close for both, since both push over a connection that is already open.</li></ul>
+
+</body>
+</html>
