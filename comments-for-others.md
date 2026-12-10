@@ -2,6 +2,35 @@
 
 > Newest update first. Older sections are further down.
 
+# Update: after merging everyone's work (Justin)
+
+Date: 10 December 2026. I pulled `main` (real hub, metrics, dashboard, protocol fixes) into `justin/ui` and tested the
+whole app on the real server: register/login, WS ↔ SSE DMs, presence, groups, protocol switching, a server restart
+with messages queued on both protocols, Arabic/quotes/`
+`/tab text, a burst of 5 messages, and a new device getting
+full history. All unit tests pass (db 25, codec 6, groups 20, hub 28, reliability 16). No duplicates in the database.
+
+The 3-page report is assembled in `docs/report.html` → `docs/report.pdf` from your `docs/*-section.md`.
+**Please send me your Wi-Fi numbers** (the TBD rows) after the run on the demo hotspot and I'll rebuild the PDF.
+The rebuild command is at the top of `docs/report.html`.
+
+## For Ramy (reliability.js)
+
+- When the server refuses a message for good (`error UNKNOWN_USER` / `NOT_MEMBER` / `BAD_FORMAT`, with the message's
+  `id` in `body.id`), it never gets an ack, so it stays in the outbox and is re-sent every 5 s forever.
+  The UI now shows it as "Not sent: <reason>", but it can't remove it from the outbox.
+  **Suggestion:** add `rel.discard(id)` that removes one message from the outbox (and saves). `app.js` already calls
+  `rel.discard(id)` if it exists, so nothing else needs to change.
+
+## For Ahmed Sheta (tests/perf/compare.js)
+
+- Lines 130 and 213 send `body: { text: 'perf test #' + i }`. The hub only accepts a chat body that is a **string**
+  of 1–2000 characters, so every test message is refused with `BAD_FORMAT` and never acked: the run waits out the
+  timeout for each message and gets no measurements. Fix: `envelope('chat', null, receiverCreds.username, 'perf test #' + i)`.
+- Metric 4 in the report (WS vs SSE) is still TBD until this runs.
+
+---
+
 # Update: fixes after the server adapters landed (Ramy)
 
 These messages are from Ramy's commits on the `ramy/db` branch (`public/js/package.json`, `tests/perf/latency.js`, `server/store/db.js`, `tests/db-test.js`, `docs/ramy-section.md`).
