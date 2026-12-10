@@ -1,0 +1,5 @@
+time,spot,distance_m,protocol,ping_avg_ms,ping_min_ms,ping_max_ms,ping_p95_ms,ping_jitter_ms,ping_loss_pct,msg_ack_avg_ms,msg_ack_p95_ms,msg_loss_pct,device
+2026-12-10T14:51:50.936Z,near,2,ws,9.4,7,81,11,1.4,0,41.1,188,0,"iPhone; CPU iPhone OS 27_2_1 like Mac OS X"
+2026-12-10T14:52:04.149Z,near,2,sse,9,7,48,11,1,0,51.4,207,0,"iPhone; CPU iPhone OS 27_2_1 like Mac OS X"
+2026-12-10T14:52:38.074Z,far,8,ws,12.2,7,251,13,6,0,70.7,206,0,"iPhone; CPU iPhone OS 27_2_1 like Mac OS X"
+2026-12-10T14:52:52.474Z,far,8,sse,13.7,7,363,17,9.7,0,75.3,212,0,"iPhone; CPU iPhone OS 27_2_1 like Mac OS X"
