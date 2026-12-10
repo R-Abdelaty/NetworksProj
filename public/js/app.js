@@ -24,6 +24,8 @@ import { runNetTest, loadResults, clearResults, resultsAsCsv } from './nettest.j
 // ===========================================================================
 
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/; // same rule as Ramy's db.js
+// True on phones and tablets (finger instead of mouse). Changes what Enter does.
+const isTouchScreen = window.matchMedia('(pointer: coarse)').matches;
 
 let me = null;              // my username (lowercase)
 let token = null;           // login token from auth_ok
@@ -40,8 +42,9 @@ const convos = new Map();
 const messageById = new Map(); // message id -> { env, key } so an ack can find its bubble
 const online = new Set();      // usernames the server told us are online (presence)
 const ackWaiters = new Map();  // message id -> callback, used by the Wi-Fi test
+const failed = new Map();      // message id -> reason, for messages the server refused
 let currentKey = null;         // the conversation open on screen, or null
-let pendingGroup = null;       // { name, timer } while waiting for our new group's group_info
+let pendingGroup = null;       // { id, name, timer } while waiting for our new group's group_info
 let readMarks = {};            // conversation key -> highest seq already read (kept in localStorage)
 
 // ===========================================================================
@@ -308,6 +311,21 @@ function closeAndWait(t) {
   });
 }
 
+// Drops the current connection and opens a new one with the same protocol.
+// Used when the phone's network comes back. Nothing is lost: the outbox and
+// lastSeq live in the reliability layer, not in the connection.
+async function reconnect() {
+  if (!rel || switching || !transport) return;
+  switching = true;
+  try {
+    await closeAndWait(transport);
+    rel.detach();
+    connectTransport();
+  } finally {
+    switching = false;
+  }
+}
+
 // Switches between WebSocket and HTTP+SSE without logging out. The outbox and
 // lastSeq stay in the reliability layer, so nothing is lost or repeated.
 async function switchProtocol(next) {
@@ -340,6 +358,7 @@ function logout(reason) {
   localStorage.removeItem('session');
   convos.clear();
   messageById.clear();
+  failed.clear();
   readMarks = {};
   online.clear();
   currentKey = null;
@@ -409,20 +428,41 @@ function handleAck({ id, seq, serverTs }) {
   render();
 }
 
-// Shows an error the server sent back.
-function handleServerError({ code, message }) {
+// Shows an error the server sent back. The hub puts the id of the message
+// that failed in body.id, so we can tell which message it is about.
+// In: error body { code, message, id }.
+function handleServerError({ code, message, id }) {
+  const text = message || code || 'Server error';
   if (code === 'AUTH_FAILED' && me) {
     logout('Your session expired. Please log in again.');
     return;
   }
-  if (pendingGroup) {
+
+  // Our "create group" request was refused (e.g. a member doesn't exist).
+  if (pendingGroup && (id === pendingGroup.id || id == null)) {
     clearTimeout(pendingGroup.timer);
     pendingGroup = null;
     $('new-group-submit').disabled = false;
-    showSheetError('new-group-error', message || code);
+    showSheetError('new-group-error', text);
     return;
   }
-  toast(message || code || 'Server error');
+
+  // One of our chat messages was refused (no such user, not a group member,
+  // empty text). The server never stored it, so it will never get an ack:
+  // show it as "not sent" with the reason instead of "sending" forever.
+  const entry = id && messageById.get(id);
+  if (entry && entry.env.seq == null) {
+    const isNew = !failed.has(id);
+    failed.set(id, text);
+    // reliability.js keeps unacked messages in its outbox and retries them.
+    // If it offers a way to drop one, use it, so a refused message isn't retried.
+    if (rel && typeof rel.discard === 'function') rel.discard(id);
+    if (isNew) toast('Not sent: ' + text); // the outbox may retry it; tell the user once
+    render();
+    return;
+  }
+
+  toast(text);
 }
 
 // Which conversation a chat message belongs to.
@@ -531,10 +571,13 @@ function upsertGroup(info) {
 // ===========================================================================
 
 // Sends what's in the text box to the open conversation.
+// The text is sent exactly as typed (spaces, tabs, new lines, quotes,
+// backslashes, Arabic...): we only check it isn't blank. JSON.stringify in the
+// transport escapes it, and the receiver's JSON.parse gives back the same text.
 function sendCurrent() {
   const input = $('composer-input');
-  const text = input.value.trim();
-  if (!text || !currentKey || !rel) return;
+  const text = input.value;
+  if (!text.trim() || !currentKey || !rel) return;
   const c = convos.get(currentKey);
   const env = c.kind === 'group'
     ? rel.createMessage({ groupId: c.id, body: text })
@@ -555,6 +598,7 @@ function createGroup(name, members) {
   const env = envelope('group_create', { name, members });
   $('new-group-submit').disabled = true;
   pendingGroup = {
+    id: env.id, // an error with this id is about this request
     name,
     timer: setTimeout(() => {
       pendingGroup = null;
@@ -715,21 +759,25 @@ function renderChat(forceBottom = false) {
     }
 
     const mine = m.from === me;
-    const pending = m.seq == null; // no seq yet = the server hasn't confirmed it
-    const bubble = el('div', 'msg' + (mine ? ' mine' : '') + (pending ? ' pending' : '') + (m.from === prevFrom ? ' cont' : ''));
+    const refused = failed.get(m.id);           // the server said no (see handleServerError)
+    const pending = m.seq == null && !refused;  // no seq yet = the server hasn't confirmed it
+    const bubble = el('div', 'msg' + (mine ? ' mine' : '') + (pending ? ' pending' : '')
+      + (refused ? ' failed' : '') + (m.from === prevFrom ? ' cont' : ''));
 
     if (c.kind === 'group' && !mine && m.from !== prevFrom) {
       const sender = el('div', 'msg-sender', m.from);
       sender.style.color = colorFor(m.from);
       bubble.append(sender);
     }
-    bubble.append(el('div', 'msg-text', bodyText(m.body)));
+    bubble.append(el('div', 'msg-text', bodyText(m.body))); // each line picks its own direction (CSS)
+    if (refused) bubble.append(el('div', 'msg-error', 'Not sent: ' + refused));
 
     const meta = el('div', 'msg-meta');
     meta.append(el('span', null, shortTime(time)));
     if (mine) {
-      const tick = el('span', 'msg-tick' + (pending ? ' pending' : ''), pending ? '🕓' : '✓');
-      tick.title = pending ? 'Waiting for the server (in the outbox)' : 'Stored on the server, seq ' + m.seq;
+      const tick = el('span', 'msg-tick' + (pending ? ' pending' : ''), refused ? '!' : pending ? '🕓' : '✓');
+      tick.title = refused ? 'Refused by the server'
+        : pending ? 'Waiting for the server (in the outbox)' : 'Stored on the server, seq ' + m.seq;
       meta.append(tick);
     }
     bubble.append(meta);
@@ -954,8 +1002,10 @@ function wireEvents() {
   $('composer').addEventListener('submit', (e) => { e.preventDefault(); sendCurrent(); });
   $('composer-input').addEventListener('input', autosize);
   $('composer-input').addEventListener('keydown', (e) => {
-    // Enter sends (the phone keyboard shows it as a "send" key, see enterkeyhint);
-    // Shift+Enter on a computer adds a new line.
+    // On a computer, Enter sends and Shift+Enter adds a new line.
+    // On a phone (touch screen) Enter always adds a new line, because phone
+    // keyboards have no Shift+Enter; the ➤ button sends.
+    if (isTouchScreen) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendCurrent();
@@ -985,6 +1035,15 @@ function wireEvents() {
       $('nt-export-box').hidden = true;
     }
   });
+
+  // The phone's network came back (e.g. airplane mode turned off): reconnect now.
+  // The old connection may look open but be dead, and waiting for it to time
+  // out would delay the missed messages. A fresh connection sends "sync" and
+  // re-sends the outbox, so the missed messages appear by themselves.
+  window.addEventListener('online', () => {
+    if (rel && !switching) setTimeout(reconnect, 500);
+  });
+  window.addEventListener('offline', () => setConnStatus('offline'));
 
   // The phone's Back button / gesture closes the open chat instead of leaving the app.
   window.addEventListener('popstate', () => {
