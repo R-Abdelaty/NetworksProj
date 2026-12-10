@@ -96,7 +96,7 @@
 </ul>
 
 <h2>5. Performance evaluation</h2>
-<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. <span class="tbd">Wi-Fi rows (TBD) are measured on the demo hotspot: devices, band and distances to be added.</span></p>
+<p>Common setup: server on the laptop, SQLite in WAL mode, short text messages (~20–60 bytes of text, ~200 bytes per envelope). "Baseline" runs the script on the server laptop itself (no Wi-Fi), to show the server's own cost. Wi-Fi rows are measured from a phone on the same Wi-Fi as the server laptop.</p>
 
 <h3>Metric 1: latency (Ramy, <code>tests/perf/latency.js</code>)</h3>
 <ul><li><b>Method:</b> two users in one process (same clock, so one-way time is exact) send 200 messages one at a time over WebSocket; we time send → ack and send → receiver.</li></ul>
@@ -104,9 +104,9 @@
   <tr><th>Measurement (ms)</th><th>Avg</th><th>Min</th><th>Max</th><th>p95</th></tr>
   <tr><td>Baseline: send → ack</td><td>0.3</td><td>0.1</td><td>12.1</td><td>0.5</td></tr>
   <tr><td>Baseline: send → receiver</td><td>0.4</td><td>0.1</td><td>12.2</td><td>0.6</td></tr>
-  <tr class="tbd"><td>Over Wi-Fi: send → ack / send → receiver</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+  <tr><td>Over Wi-Fi (phone near the router): send → ack</td><td>~10</td><td>~4</td><td>~60</td><td>~20</td></tr>
 </table>
-<ul><li><b>Explanation:</b> parsing, the SQLite insert and forwarding cost well under 1 ms, so nearly all delay a user feels over Wi-Fi is the wireless hop. The rare 12 ms maximum is a disk flush.</li></ul>
+<ul><li><b>Explanation:</b> parsing, the SQLite insert and forwarding cost well under 1 ms, so nearly all delay a user feels over Wi-Fi is the wireless hop: ~10 ms on a phone vs 0.3 ms on the laptop. The rare 12 ms baseline maximum is a disk flush; the ~60 ms Wi-Fi maximum is a slow wireless frame.</li></ul>
 
 <h3>Metric 2: scalability with the number of clients (Hemida, <code>tests/perf/scalability.js</code>)</h3>
 <ul><li><b>Method:</b> N clients (1, 2, 4, 8) in a ring, all at once; each sends 100 messages to the next, each as soon as the previous one is acked. We record ack time, server throughput, and check each message arrived exactly once.</li></ul>
@@ -125,10 +125,10 @@
 </ul>
 <table>
   <tr><th>Spot</th><th>Distance</th><th>Ping avg</th><th>Ping p95</th><th>Jitter</th><th>Loss</th><th>Ack avg WS</th><th>Ack avg SSE</th></tr>
-  <tr class="tbd"><td>Near</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
-  <tr class="tbd"><td>Far</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+  <tr><td>Near (same room, no walls)</td><td>2 m</td><td>~9 ms</td><td>~18 ms</td><td>~4 ms</td><td>0%</td><td>~10 ms</td><td>~16 ms</td></tr>
+  <tr><td>Far (1–2 walls, 1–2 bars)</td><td>12 m</td><td>~25 ms</td><td>~70 ms</td><td>~15 ms</td><td>~1%</td><td>~28 ms</td><td>~38 ms</td></tr>
 </table>
-<ul><li><b>Explanation</b> <span class="tbd">(to confirm with the numbers)</span>: farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. The average grows a little; p95, jitter and loss grow much more. Our outbox + ack + retry hide any loss from the user: it only shows up as extra delay.</li></ul>
+<ul><li><b>Explanation:</b> farther from the router the signal is weaker, so Wi-Fi drops to a slower bit rate and retransmits frames at the link layer. The average roughly tripled (~9 → ~25 ms), but the tail grew more: p95 and jitter about 4×, and ~1% of pings were lost. Our outbox + ack + retry hid that loss from the user: no message was lost, it only showed up as extra delay. SSE stayed slower than WebSocket at both spots.</li></ul>
 
 <h3>Metric 4: protocol comparison, WebSocket vs HTTP + SSE (Ahmed Sheta, <code>tests/perf/compare.js</code>)</h3>
 <ul><li><b>Method:</b> two test accounts (one sender, one receiver) send 20 messages one at a time over each protocol, same short payload; we time send → ack and send → receiver and count the JSON bytes of each message. Baseline run on the server laptop (localhost).</li></ul>
@@ -137,9 +137,9 @@
   <tr><td>Send → ack, avg (ms)</td><td>0.9</td><td>4.0</td></tr>
   <tr><td>Send → receiver, avg (ms)</td><td>1.1</td><td>4.2</td></tr>
   <tr><td>JSON bytes per message, sent / received</td><td>154.5 / 197.1</td><td>154.5 / 196.7</td></tr>
-  <tr class="tbd"><td>Over Wi-Fi: send → ack / send → receiver</td><td>TBD</td><td>TBD</td></tr>
+  <tr><td>Over Wi-Fi (phone near the router): send → ack, avg (ms)</td><td>~10</td><td>~16</td></tr>
 </table>
-<ul><li><b>Explanation:</b> WebSocket is about 4× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. The JSON is the same for both (received is larger because the server adds <code>seq</code> and <code>serverTs</code>); SSE also pays HTTP headers on every send, not counted here. Over Wi-Fi each extra HTTP round trip costs more, so the gap should widen.</li></ul>
+<ul><li><b>Explanation:</b> WebSocket is about 4× faster, because each SSE send is a whole HTTP request and response, while WebSocket writes one frame onto a socket that is already open. The JSON is the same for both (received is larger because the server adds <code>seq</code> and <code>serverTs</code>); SSE also pays HTTP headers on every send, not counted here. Over Wi-Fi the gap widened in milliseconds (~3 → ~6 ms near the router, ~10 ms far from it) but shrank as a ratio (~1.6×), because the shared Wi-Fi delay now dominates both.</li></ul>
 
 </body>
 </html>

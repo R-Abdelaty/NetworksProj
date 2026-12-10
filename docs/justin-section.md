@@ -1,7 +1,6 @@
 # Feature 2 (Group chat), Mobile UI and Network conditions (Justin)
 
-Draft of my part of the 3-page PDF. Numbers marked TBD are filled in after the
-real run on the phones.
+My part of the 3-page PDF, with the numbers from the real run on the phone.
 
 ## Mobile client UI
 
@@ -28,11 +27,11 @@ real run on the phones.
 - **How (phone):** Settings → *Wi-Fi test*. At each spot the phone sends N HTTP requests to `GET /health` one after another (pure Wi-Fi round trip) and 20 chat messages to itself over the selected protocol, timing each until its `ack` (the delay a user actually feels). Results are saved on the phone and exported as CSV.
 - **How (laptop, optional):** `node tests/perf/network-conditions.js run <ip>:3000 <near|far> 100 <metres>` does the same from a second laptop; `… summary <file.csv>` prints the table below.
 - **Metrics:** average, p95 (95% of samples were faster), jitter (average change between consecutive samples), loss (% with no answer within 2 s for pings / 5 s for acks).
-- **Setup:** TBD (router model/band, laptop on cable or Wi-Fi, phone model, N = 100, spots: near = same room ~2 m, far = ~TBD m through TBD walls).
+- **Setup:** server on the laptop, phone on the same Wi-Fi, 100 pings + 20 messages per run; near = same room, ~2 m, no walls; far = ~12 m through 1–2 walls (1–2 bars).
 
 | Spot | Distance | Ping avg | Ping p95 | Jitter | Loss | Msg ack avg (WS) | Msg ack avg (SSE) |
 |---|---|---|---|---|---|---|---|
-| Near | TBD m | TBD | TBD | TBD | TBD | TBD | TBD |
-| Far | TBD m | TBD | TBD | TBD | TBD | TBD | TBD |
+| Near | 2 m | ~9 ms | ~18 ms | ~4 ms | 0% | ~10 ms | ~16 ms |
+| Far | 12 m | ~25 ms | ~70 ms | ~15 ms | ~1% | ~28 ms | ~38 ms |
 
-- **Takeaway:** TBD (expected: average delay grows only a little with distance, but p95, jitter and loss grow much more, because a weaker signal makes Wi-Fi drop to a slower rate and retransmit frames at the link layer. Our app-level reliability (outbox + ack + retry) hides any loss from the user; it shows up only as extra delay.)
+- **Takeaway:** moving from 2 m to 12 m roughly tripled the average delay (~9 → ~25 ms), but the tail grew more: p95 ~4× (~18 → ~70 ms), jitter ~4× (~4 → ~15 ms), and ~1% of pings were lost. A weaker signal makes Wi-Fi drop to a slower bit rate and retransmit frames at the link layer, which mostly hurts the slow samples. Our app-level reliability (outbox + ack + retry) hid the loss from the user: no chat message was lost, it only showed up as extra delay. SSE stayed slower than WebSocket at both spots (~6 ms near, ~10 ms far).

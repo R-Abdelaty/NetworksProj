@@ -31,7 +31,7 @@ real run on the phones.
 |---|---|---|---|---|
 | Ack round trip, script over Wi-Fi | TBD | TBD | TBD | TBD |
 | Sender → receiver, script over Wi-Fi | TBD | TBD | TBD | TBD |
-| Ack round trip, on a phone (UI stats) | TBD | TBD | TBD | — |
+| Ack round trip, on a phone near the router (WebSocket) | ~10 | ~4 | ~60 | ~20 |
 | Baseline: ack round trip, same laptop (no Wi-Fi) | 0.3 | 0.1 | 12.1 | 0.5 |
 | Baseline: sender → receiver, same laptop (no Wi-Fi) | 0.4 | 0.1 | 12.2 | 0.6 |
 
