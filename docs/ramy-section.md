@@ -1,8 +1,5 @@
 # Reliability, Feature 1 and Latency (Ramy)
 
-Draft of my part of the 3-page PDF. Numbers marked TBD are filled in after the
-real run on the phones.
-
 ## Reliability: no loss, no duplication, offline sync
 
 - **Client-made message id.** Each message gets a random 128-bit id on the phone, once. Every retry reuses it, so the server can recognize a retry as the same message.
