@@ -1,44 +1,64 @@
-export function createTransport({ url, token, getSinceSeq }) {
-  let stream = null;            // the live EventSource (null when not connected)
-  let wantOpen = false;         // true while the UI wants us connected
-  let lastSeq = 0;              // highest seq received, used to catch up after a reconnect
-  const messageListeners = [];  // functions to call when a message arrives
-  const statusListeners = [];   // functions to call when status changes
+const HEARTBEAT_EVERY_MS = 4000; // stay well under the server's 12 s timeout
 
-  // Tell every status listener the new status.
+export function createTransport({ url, token, getSinceSeq }) {
+  let stream = null;
+  let wantOpen = false;
+  let lastSeq = 0;
+  let heartbeatTimer = null;
+  const messageListeners = [];
+  const statusListeners = [];
+
   function setStatus(status) {
     statusListeners.forEach((fn) => fn(status));
   }
 
-  // Opens the SSE stream so the server can push messages to us.
+  // Proves to the server we're still here. The keep-alive comment the
+  // server writes only goes one way (server -> us); without this, a dead
+  // phone (e.g. airplane mode, no proper close) looks "connected" to the
+  // server for minutes, since nothing ever tells it otherwise.
+  function startHeartbeat() {
+    stopHeartbeat();
+    heartbeatTimer = setInterval(() => {
+      fetch(url + '/api/heartbeat', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+      }).catch(() => { /* onerror below handles a real disconnect */ });
+    }, HEARTBEAT_EVERY_MS);
+  }
+
+  function stopHeartbeat() {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+
   function connect() {
     wantOpen = true;
     setStatus('connecting');
     stream = new EventSource(url + '/api/stream?token=' + encodeURIComponent(token)
       + '&sinceSeq=' + (getSinceSeq ? getSinceSeq() : lastSeq));
 
-    // The stream is open: we can receive messages
-    stream.onopen = () => setStatus('online');
+    stream.onopen = () => {
+      setStatus('online');
+      startHeartbeat();
+    };
 
-    // Every message the server pushes arrives here
     stream.onmessage = (event) => {
       let msg;
       try {
         msg = JSON.parse(event.data);
       } catch {
-        return; // ignore anything that isn't JSON
+        return;
       }
-      if (event.lastEventId) lastSeq = Number(event.lastEventId); // remember where we are
+      if (event.lastEventId) lastSeq = Number(event.lastEventId);
       messageListeners.forEach((fn) => fn(msg));
     };
 
-    // Something went wrong with the stream
     stream.onerror = () => {
       if (stream.readyState === EventSource.CONNECTING) {
-        setStatus('connecting');   // the browser is already retrying by itself
+        setStatus('connecting');
         return;
       }
-      // The browser gave up (e.g. server refused us): reopen it ourselves
+      stopHeartbeat();
       stream.close();
       stream = null;
       setStatus('offline');
@@ -48,8 +68,6 @@ export function createTransport({ url, token, getSinceSeq }) {
     };
   }
 
-  // Sends one message with an HTTP POST. Returns a Promise that finishes
-  // with the server's ack, or fails if the request doesn't get through.
   async function send(envelope) {
     let response;
     try {
@@ -62,24 +80,23 @@ export function createTransport({ url, token, getSinceSeq }) {
         body: JSON.stringify(envelope),
       });
     } catch {
-      throw new Error('offline'); // no network: Ramy's outbox will retry
+      throw new Error('offline');
     }
     const reply = await response.json();
     if (!response.ok || reply.type === 'error') {
       throw new Error(reply.body?.code || 'SEND_FAILED');
     }
-    return reply; // the ack envelope
+    return reply;
   }
 
-  // Closes the stream on purpose (no automatic reconnect).
   function close() {
     wantOpen = false;
+    stopHeartbeat();
     if (stream) stream.close();
     stream = null;
     setStatus('offline');
   }
 
-  // Hand these to the UI (same shape as transport-ws.js).
   return {
     connect,
     close,

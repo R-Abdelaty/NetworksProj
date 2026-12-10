@@ -8,10 +8,19 @@ const { validate } = require('./codec');
 const hub = require('../core/hub');
 const db = require('../store/db');
 
-const ACK_TIMEOUT_MS = 10000;   // give up on a POST if no ack comes back in 10 s
-const KEEPALIVE_MS = 15000;     // send a tiny comment so idle streams don't time out
+const ACK_TIMEOUT_MS = 10000;        // give up on a POST if no ack comes back in 10 s
+const KEEPALIVE_MS = 5000;           // write a comment this often so idle streams don't time out
+const HEARTBEAT_CHECK_MS = 5000;     // how often we look for a dead stream
+const HEARTBEAT_TIMEOUT_MS = 12000;  // a stream that hasn't heartbeated in this long is dead
 
-const streams = new Map();      // clientId -> username, for every open SSE stream
+// clientId -> { username, res, lastSeen }. One entry per open SSE stream.
+// (WebSocket's ping/pong tells it in ~10 s when a phone goes dark, e.g.
+// airplane mode, with no FIN/RST ever sent. A plain HTTP response has no
+// equivalent: writing to a dead socket usually doesn't error for a long
+// time, since the OS has no way to know the other end is gone. So the
+// client sends a tiny heartbeat POST every few seconds while its stream is
+// open, and we drop any stream whose last heartbeat is too old.)
+const streams = new Map();
 const waitingPosts = new Map(); // message id -> HTTP response waiting for its ack
 
 // Builds a message sent by the server itself (like auth_ok or error).
@@ -45,6 +54,30 @@ function attach(app) {
   app.get('/api/stream', handleStream);
   app.post('/api/messages', handleSend);
   app.get('/api/messages', handleHistory);
+  app.post('/api/heartbeat', handleHeartbeat);
+
+  // Sweeps every open stream and drops any that's gone quiet too long.
+  const timer = setInterval(() => {
+    const cutoff = Date.now() - HEARTBEAT_TIMEOUT_MS;
+    for (const [clientId, stream] of streams) {
+      if (stream.lastSeen < cutoff) dropStream(clientId, stream);
+    }
+  }, HEARTBEAT_CHECK_MS);
+  timer.unref(); // never keep the process alive just for this
+}
+
+// Ends one stream and tells the hub it's gone. Used both when the phone
+// closes the connection properly and when its heartbeat goes quiet.
+function dropStream(clientId, stream) {
+  streams.delete(clientId);
+  try {
+    stream.res.end();
+  } catch { /* already gone */ }
+  try {
+    hub.disconnect(clientId);
+  } catch (err) {
+    console.error('[sse] error on disconnect:', err); // never crash the others
+  }
 }
 
 // POST /api/register and /api/login. Body: a register/login envelope.
@@ -87,7 +120,8 @@ async function handleStream(req, res) {
   res.flushHeaders();
 
   const clientId = crypto.randomUUID();
-  streams.set(clientId, username);
+  const stream = { username, res, lastSeen: Date.now() };
+  streams.set(clientId, stream);
 
   // How the hub sends to this phone. Acks for a waiting POST go back as that
   // POST's answer; everything else is written to the stream.
@@ -118,19 +152,35 @@ async function handleStream(req, res) {
     console.error('[sse] sync failed:', err);
   }
 
-  // A comment line every 15 s keeps idle connections from being cut
-  const keepAlive = setInterval(() => res.write(': keep-alive\n\n'), KEEPALIVE_MS);
+  // A comment line every few seconds keeps idle connections from being cut
+  // by proxies. It does NOT by itself detect a dead phone (see the
+  // heartbeat sweep in attach()) — writing to a socket whose other end went
+  // dark silently usually doesn't error for a long time.
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': keep-alive\n\n');
+    } catch { /* the sweep above will clean this up */ }
+  }, KEEPALIVE_MS);
 
-  // The phone left or lost the connection
+  // The phone left or lost the connection cleanly (FIN/RST arrived)
   req.on('close', () => {
     clearInterval(keepAlive);
-    streams.delete(clientId);
-    try {
-      hub.disconnect(clientId);
-    } catch (err) {
-      console.error('[sse] error on disconnect:', err); // never crash the others
-    }
+    if (streams.get(clientId) === stream) dropStream(clientId, stream);
   });
+}
+
+// POST /api/heartbeat with "Authorization: Bearer <token>". The phone calls
+// this every few seconds while its stream is open, just to prove it's still
+// there. No body needed; this only updates the stream's lastSeen.
+async function handleHeartbeat(req, res) {
+  const username = await userFromRequest(req);
+  if (!username) return replyError(res, 401, 'AUTH_FAILED', 'Bad or missing token');
+
+  const clientId = [...streams].find(([, s]) => s.username === username)?.[0];
+  if (!clientId) return replyError(res, 409, 'NO_STREAM', 'Open /api/stream first');
+
+  streams.get(clientId).lastSeen = Date.now();
+  res.status(204).end();
 }
 
 // POST /api/messages with "Authorization: Bearer <token>". Body: one envelope.
@@ -148,8 +198,11 @@ async function handleSend(req, res) {
   env.from = username; // never trust "from" sent by the phone
 
   // The hub sends acks through the sender's open stream, so one must exist
-  const clientId = [...streams].find(([, name]) => name === username)?.[0];
+  const clientId = [...streams].find(([, s]) => s.username === username)?.[0];
   if (!clientId) return replyError(res, 409, 'NO_STREAM', 'Open /api/stream first');
+
+  // A message counts as proof of life too, same as a heartbeat
+  streams.get(clientId).lastSeen = Date.now();
 
   // Wait for the ack; give up after 10 s so the phone can retry
   waitingPosts.set(env.id, res);
