@@ -112,5 +112,21 @@ await settle();
 check('reloaded outbox is sent on connect', afterReload.pending().length === 0);
 afterReload.detach();
 
+// --- a refused message is dropped from the outbox and never retried ---
+const refusedStorage = fakeStorage();
+const relR = createReliability({ username: 'ramy', storage: refusedStorage, retryMs: 60000 });
+const tR = fakeTransport();
+relR.attach(tR);
+const bad = relR.createMessage({ to: 'nobody', body: 'to a user who does not exist' });
+await settle();
+relR.discard(bad.id);
+check('discard removes the message from the outbox', relR.pending().length === 0);
+check('discard is saved to storage', JSON.parse(refusedStorage.getItem('outbox:ramy')).length === 0);
+const sendsBefore = tR.sends;
+tR.setOnline(true);
+await settle();
+check('discarded message is not re-sent on connect', tR.sends === sendsBefore);
+relR.detach();
+
 console.log(failed === 0 ? '\nAll checks passed' : '\n' + failed + ' check(s) failed');
 process.exitCode = failed === 0 ? 0 : 1;

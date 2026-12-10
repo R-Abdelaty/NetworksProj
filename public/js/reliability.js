@@ -115,6 +115,17 @@ export function createReliability({ username, storage = globalThis.localStorage,
     ackListeners.forEach((fn) => fn(ack.body));
   }
 
+  // The server refused a message for good (error UNKNOWN_USER / NOT_MEMBER /
+  // BAD_FORMAT with the message's id). It will never be acked, so retrying it
+  // is pointless: remove it from the outbox. The id stays in `seen`, so the
+  // message is still never shown twice. No ack listener is called: the UI
+  // already marks it "Not sent". In: the refused message's id.
+  function discard(id) {
+    if (!id) return;
+    outbox = outbox.filter((env) => env.id !== id);
+    saveOutbox(outbox);
+  }
+
   // --- latency metric --------------------------------------------------------
   // Ack round-trip time: from handing the message to the transport until the
   // server's ack comes back. That covers phone -> Wi-Fi -> server -> save in
@@ -204,6 +215,7 @@ export function createReliability({ username, storage = globalThis.localStorage,
     attach,                 // (transport)
     detach,                 // ()
     flush,                  // () re-send the outbox now
+    discard,                // (id) drop a message the server refused for good
     handleIncoming,         // (envelope) exposed for tests
     syncEnvelope,           // () -> sync envelope
     getLastSeq: () => lastSeq,
