@@ -20,6 +20,7 @@ My part of the 3-page PDF, with the numbers from the real run on the phone.
 - **Membership check:** a sender who isn't a member gets `error NOT_MEMBER`; nothing is stored or delivered.
 - **Offline members:** on `sync`, the server first sends a `group_info` for each of the user's groups (`sendUserGroups`), then the missed messages, so a phone that was off when the group was made still learns its name and members.
 - **Tests:** `node tests/groups-test.js` (20 checks: validation, membership, fan-out list, sync).
+- **Limits:** members cannot be added or removed after creation, and no one can leave; no admin role; a member's sync returns all of the group's history, even from before they joined (members are fixed at creation, so this never happens today).
 
 ## Performance metric: network conditions (near vs far from the router)
 
