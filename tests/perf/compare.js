@@ -7,27 +7,35 @@
 //   2. Over WebSocket: sender sends N chat messages to the receiver.
 //      - "ack latency"     = time from sending a message to getting its ack back.
 //      - "receive latency" = time from sending to the receiver actually getting it.
-//      - bytes sent/received are measured from the raw JSON on the wire.
+//      - bytes sent/received count the REAL bytes on the wire: the JSON payload
+//        plus the WebSocket frame header (2 base bytes, +2 for the extended
+//        16-bit length our payloads need, +4 for the mask key a client must
+//        send; server->client frames aren't masked, so 4 fewer bytes).
 //   3. Over HTTP+SSE: same thing, but sending = POST /api/messages,
 //      receiving = reading the open GET /api/stream connection.
-//      (Both the sender and the receiver keep a stream open, because the
-//      server sends the "ack" for a POST back through the sender's own
-//      stream — see server/protocols/sse.js.)
-//   4. Prints an average for each, and a markdown table you can paste
-//      straight into docs/sheta-section.md in place of the TBD values.
+//      Bytes sent count the REAL HTTP request line + the headers we actually
+//      send (Host, Content-Type, Authorization, Content-Length) + the JSON
+//      body — this is SSE's real extra cost per message, which a plain byte
+//      count of just the JSON would hide. (A real browser's fetch/EventSource
+//      adds a few more default headers on top of this, so this is a floor,
+//      not a packet capture — noted so nobody mistakes it for exact.)
+//      Bytes received count the full SSE event on the wire: "id: N\n" +
+//      "data: {...}\n" + the blank line that ends it, not just the JSON part.
 //
-// How to run:
-//   1. Make sure the server is running in another terminal: npm start
-//   2. In a second terminal, from the project folder, run:
-//        node tests/perf/compare.js
+// How to run (server must be running):
+//   node tests/perf/compare.js [host] [count]
+//     e.g. node tests/perf/compare.js 192.168.1.20:3000 20
+//   Matches the convention of tests/perf/latency.js: run it from a second
+//   laptop on the same Wi-Fi to measure the real wireless hop, not localhost.
 
 const crypto = require('crypto');
 const { WebSocket } = require('ws');
 
+const HOST = process.argv[2] || 'localhost:3000';
 const CONFIG = {
-  baseUrl: 'http://localhost:3000',
-  wsUrl: 'ws://localhost:3000/ws',
-  messageCount: 20,
+  baseUrl: 'http://' + HOST,
+  wsUrl: 'ws://' + HOST,
+  messageCount: Number(process.argv[3]) || 20,
   perMessageTimeoutMs: 5000,
 };
 
@@ -49,6 +57,16 @@ function envelope(type, from, to, body) {
     body,
     ts: Date.now(),
   };
+}
+
+// Real bytes a WebSocket text frame takes on the wire (RFC 6455 section 5.2),
+// for our payload sizes (always over 125 bytes, so the 16-bit extended
+// length field is used; we never hit the 64-bit length case here).
+function wsFrameBytes(payloadLen, masked) {
+  const base = 2; // FIN+opcode byte, MASK bit + length byte
+  const extendedLen = payloadLen >= 126 ? 2 : 0;
+  const maskKey = masked ? 4 : 0;
+  return base + extendedLen + maskKey + payloadLen;
 }
 
 async function registerOrLogin(username, password) {
@@ -87,7 +105,7 @@ function fmt(n) {
 
 function wsConnectAndAuth(token) {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(CONFIG.wsUrl);
+    const socket = new WebSocket(CONFIG.wsUrl + '/ws');
     function onMsg(raw) {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
@@ -116,7 +134,7 @@ async function runWsTest(senderCreds, receiverCreds) {
   const errors = [];
   receiver.socket.on('message', (raw) => {
     const str = raw.toString();
-    receivedBytes.push(Buffer.byteLength(str));
+    receivedBytes.push(wsFrameBytes(Buffer.byteLength(str), false)); // server->client: not masked
     let msg;
     try { msg = JSON.parse(str); } catch { return; }
     if (msg.type === 'chat') receiveTimes.set(msg.id, Date.now());
@@ -129,7 +147,7 @@ async function runWsTest(senderCreds, receiverCreds) {
   for (let i = 0; i < CONFIG.messageCount; i++) {
     const env = envelope('chat', null, receiverCreds.username, 'perf test #' + i);
     const raw = JSON.stringify(env);
-    sentBytes.push(Buffer.byteLength(raw));
+    sentBytes.push(wsFrameBytes(Buffer.byteLength(raw), true)); // client->server: must be masked
 
     const sentAt = Date.now();
     const ackPromise = new Promise((resolve) => {
@@ -175,6 +193,26 @@ async function runWsTest(senderCreds, receiverCreds) {
 
 // ---------- HTTP + SSE protocol test ----------
 
+// Builds the real HTTP request line + headers we send for one POST, as they'd
+// appear on the wire (CRLF-terminated, ending in the blank line before the
+// body). This is the extra cost SSE pays on every send that a WebSocket frame
+// doesn't. Note: a real browser's fetch/EventSource adds a few more default
+// headers (Accept, Accept-Encoding, User-Agent, ...) on top of this, so this
+// undercounts slightly rather than overstating SSE's cost.
+function httpRequestHeaderBytes(host, token, bodyLen) {
+  const lines = [
+    'POST /api/messages HTTP/1.1',
+    'Host: ' + host,
+    'Content-Type: application/json',
+    'Authorization: Bearer ' + token,
+    'Content-Length: ' + bodyLen,
+    'Connection: keep-alive',
+    '',
+    '',
+  ];
+  return Buffer.byteLength(lines.join('\r\n'));
+}
+
 async function openSseStream(token) {
   const res = await fetch(CONFIG.baseUrl + '/api/stream?token=' + encodeURIComponent(token));
   const reader = res.body.getReader();
@@ -192,12 +230,14 @@ async function openSseStream(token) {
         buffer += chunk;
         let idx;
         while ((idx = buffer.indexOf('\n\n')) !== -1) {
-          const rawEvent = buffer.slice(0, idx);
+          const rawEvent = buffer.slice(0, idx); // "id: N\ndata: {...}"
           buffer = buffer.slice(idx + 2);
           const dataLine = rawEvent.split('\n').find((l) => l.startsWith('data: '));
           if (!dataLine) continue;
+          // Count the WHOLE event as it appeared on the wire (id line +
+          // data line + the blank line that ends it), not just the JSON.
+          receivedBytes.push(Buffer.byteLength(rawEvent) + 2);
           const json = dataLine.slice('data: '.length);
-          receivedBytes.push(Buffer.byteLength(json));
           let msg;
           try { msg = JSON.parse(json); } catch { continue; }
           if (msg.type === 'chat') receiveTimes.set(msg.id, Date.now());
@@ -224,7 +264,8 @@ async function runSseTest(senderCreds, receiverCreds) {
   for (let i = 0; i < CONFIG.messageCount; i++) {
     const env = envelope('chat', null, receiverCreds.username, 'perf test #' + i);
     const raw = JSON.stringify(env);
-    sentBytes.push(Buffer.byteLength(raw));
+    const bodyLen = Buffer.byteLength(raw);
+    sentBytes.push(httpRequestHeaderBytes(HOST, senderCreds.token, bodyLen) + bodyLen);
 
     const sentAt = Date.now();
     try {
@@ -268,6 +309,7 @@ async function runSseTest(senderCreds, receiverCreds) {
 // ---------- Main ----------
 
 async function main() {
+  console.log('Target:', HOST, '| messages per protocol:', CONFIG.messageCount);
   console.log('Setting up test users...');
   const sender = await registerOrLogin('perf_sender', 'perfpass123');
   const receiver = await registerOrLogin('perf_receiver', 'perfpass123');
@@ -282,14 +324,14 @@ async function main() {
   console.log('WebSocket:');
   console.log('  Send -> ack avg:      ' + fmt(ws.ackLatencyAvgMs) + ' ms');
   console.log('  Send -> receiver avg: ' + fmt(ws.receiveLatencyAvgMs) + ' ms');
-  console.log('  Bytes sent avg:       ' + fmt(ws.bytesSentAvg) + ' B');
-  console.log('  Bytes received avg:   ' + fmt(ws.bytesReceivedAvg) + ' B');
+  console.log('  Bytes sent avg (incl. frame overhead):     ' + fmt(ws.bytesSentAvg) + ' B');
+  console.log('  Bytes received avg (incl. frame overhead): ' + fmt(ws.bytesReceivedAvg) + ' B');
 
   console.log('\nHTTP + SSE:');
   console.log('  Send -> ack avg:      ' + fmt(sse.ackLatencyAvgMs) + ' ms');
   console.log('  Send -> receiver avg: ' + fmt(sse.receiveLatencyAvgMs) + ' ms');
-  console.log('  Bytes sent avg:       ' + fmt(sse.bytesSentAvg) + ' B');
-  console.log('  Bytes received avg:   ' + fmt(sse.bytesReceivedAvg) + ' B');
+  console.log('  Bytes sent avg (incl. HTTP request + headers): ' + fmt(sse.bytesSentAvg) + ' B');
+  console.log('  Bytes received avg (incl. SSE event framing):  ' + fmt(sse.bytesReceivedAvg) + ' B');
 
   console.log('\n=== Markdown table (paste into docs/sheta-section.md) ===\n');
   console.log('| Measurement | WebSocket | HTTP + SSE |');

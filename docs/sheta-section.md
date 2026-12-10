@@ -1,7 +1,5 @@
 # Application-Layer Protocols (Ahmed Sheta)
 
-Draft of my part of the 3-page PDF.
-
 ## Shared message format (both protocols)
 
 - **One JSON envelope per message** with the fields `v`, `id`, `type`, `from`, `to`, `groupId`, `body` and `ts`. The server adds `seq` and `serverTs` when it stores a message.
@@ -32,22 +30,22 @@ Draft of my part of the 3-page PDF.
 |---|---|---|
 | Connections per phone | 1 persistent socket | 1 open stream + 1 HTTP request per message sent |
 | Direction | Full duplex | Stream is server → phone only; phone → server uses separate POSTs |
-| Overhead per message | 2–6 byte frame header + JSON | Full HTTP request and response headers + JSON |
+| Overhead per message | 2–8 byte frame header + JSON | Full HTTP request line and headers + JSON |
 | Ack | Frame on the same socket | Response to the POST |
 | Catch-up after reconnect | Our code: retry every 2 s, then `sync` | Built into the browser: `Last-Event-ID` |
 | Debugging | Needs a WebSocket client | Plain HTTP: works with `curl` and through proxies |
 
 ## Performance metric: protocol comparison
-- **What:** for the same messages, compare (a) latency from send to `ack`, (b) latency from send to the receiver getting it, and (c) bytes on the wire per message, WebSocket vs SSE.
-- **How:** `tests/perf/compare.js` registers two test accounts, then sends 20 chat messages one at a time over each protocol (same payload, same two accounts), timing each send→ack and send→receive gap and measuring the exact bytes of each JSON message on the wire.
-- **Setup:** both test accounts on the same machine as the server (localhost), one sender and one receiver, 20 messages per protocol, short fixed text payload.
+- **What:** for the same messages, compare (a) latency from send to `ack`, (b) latency from send to the receiver getting it, and (c) real bytes on the wire per message, WebSocket vs SSE.
+- **How:** `tests/perf/compare.js <host> <count>` registers two test accounts, then sends N chat messages one at a time over each protocol (same payload, same two accounts), timing each send→ack and send→receive gap. Bytes are counted as they actually appear on the wire: for WebSocket, the JSON payload plus the real frame header (RFC 6455 — client→server frames are masked, +4 bytes; our payload sizes need the 16-bit extended length field, +2 bytes); for SSE, the JSON plus the real HTTP request line and headers we send (`Host`, `Content-Type`, `Authorization`, `Content-Length`) on the way out, and the full `id: N\ndata: {...}` event framing on the way in — not just the JSON by itself.
+- **Setup — localhost (sanity check):** both test accounts on the same machine as the server, one sender and one receiver, 20 messages per protocol, short fixed text payload.
+- **Setup — real Wi-Fi:** TBD — server on one laptop, `compare.js <laptop-ip>:3000` run from a second device on the same Wi-Fi, same message count.
 
-| Measurement | WebSocket | HTTP + SSE |
-|---|---|---|
-| Send → ack, avg (ms) | 0.9 | 4.0 |
-| Send → receiver, avg (ms) | 1.1 | 4.2 |
-| Bytes per message, sender side | 154.5 | 154.5 |
-| Bytes per message, receiver side | 197.1 | 196.7 |
+| Measurement | WebSocket (localhost) | HTTP + SSE (localhost) | WebSocket (Wi-Fi) | HTTP + SSE (Wi-Fi) |
+|---|---|---|---|---|
+| Send → ack, avg (ms) | TBD | TBD | TBD | TBD |
+| Send → receiver, avg (ms) | TBD | TBD | TBD | TBD |
+| Bytes per message, sender side | TBD | TBD | TBD | TBD |
+| Bytes per message, receiver side | TBD | TBD | TBD | TBD |
 
-- **Expected:** WebSocket should send fewer bytes and get acks faster, because each SSE send is a whole HTTP request with headers. Receive latency should be close for both, since both push over a connection that is already open.
-- **Takeaway:** WebSocket was about 4–5x faster on both ack and delivery latency (under 1 ms vs. ~4 ms), since each SSE message pays the cost of a full HTTP request/response instead of writing straight onto an already-open socket. Bytes sent were identical for both, since the same JSON envelope is used either way; bytes received were slightly larger than sent for both protocols because the server adds `seq` and `serverTs` before delivering. This matches the design-level expectation: WebSocket's advantage here is lower per-message latency, not smaller payloads. On localhost these gaps are small in absolute terms (milliseconds), but the gap would likely widen over a real Wi-Fi connection where each extra HTTP round trip costs more.
+- **Takeaway:** TBD
