@@ -84,8 +84,8 @@ Details: [docs/ramy-section.md](docs/ramy-section.md)
 Details: [docs/sheta-section.md](docs/sheta-section.md)
 
 - Both protocols carry the same JSON envelope (see AGENTS.md section 2); `server/protocols/codec.js` checks every message.
-- **Protocol A, WebSocket** (`/ws`): one full-duplex connection. The first frame must be `register`, `login` or `auth {token}`. Pings every 15 s drop dead phones.
-- **Protocol B, HTTP + SSE:** sending is `POST /api/messages` (the response is the ack); receiving is one open `GET /api/stream` that pushes `id: <seq>` + `data: <envelope>` events. The browser reconnects by itself and sends `Last-Event-ID`.
+- **Protocol A, WebSocket** (`/ws`): one full-duplex connection. The first frame must be `register`, `login` or `auth {token}`. The server pings every 5 s and drops a phone that misses a ping (within 5–10 s).
+- **Protocol B, HTTP + SSE:** sending is `POST /api/messages` (the response is the ack); receiving is one open `GET /api/stream` that pushes `id: <seq>` + `data: <envelope>` events. The browser reconnects by itself and sends `Last-Event-ID`. The phone POSTs `/api/heartbeat` every 4 s; a stream silent for 12 s is dropped.
 - The phone's transports (`public/js/transport-ws.js`, `transport-sse.js`) have the same functions, so the app switches protocol with a toggle.
 
 ## Mobile UI, group chat and network conditions (Justin)

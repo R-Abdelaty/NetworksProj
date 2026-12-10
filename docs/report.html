@@ -50,14 +50,14 @@
 <ul>
   <li>One persistent full-duplex TCP connection, opened with an HTTP <code>Upgrade</code>. One text frame = one envelope.</li>
   <li>The first frame must be <code>register</code>, <code>login</code> or <code>auth {token}</code>; otherwise <code>AUTH_FAILED</code> and the socket is closed.</li>
-  <li>Acks and incoming messages come back on the same socket. The server pings every 15 s and drops a phone that missed a ping (dead phones found within ~30 s).</li>
+  <li>Acks and incoming messages come back on the same socket. The server pings every 5 s and drops a phone that missed a ping (within 5–10 s).</li>
   <li>Reconnect: the client retries every 2 s, then sends <code>sync {sinceSeq}</code> before showing "online".</li>
 </ul>
 <h3>Protocol B: HTTP + Server-Sent Events</h3>
 <ul>
   <li>Sending: <code>POST /api/messages</code> with <code>Authorization: Bearer &lt;token&gt;</code>; the HTTP response body is the <code>ack</code> (504 after 10 s, then the outbox retries).</li>
   <li>Receiving: one open <code>GET /api/stream?token=…</code> (<code>text/event-stream</code>); each message is written as <code>id: &lt;seq&gt;</code> + <code>data: &lt;envelope&gt;</code>. Login is <code>POST /api/login</code> / <code>/api/register</code>.</li>
-  <li>Reconnect is built into the browser: <code>EventSource</code> sends <code>Last-Event-ID</code>, which the server treats as <code>sync</code>. A comment line every 15 s keeps idle streams open.</li>
+  <li>Reconnect is built into the browser: <code>EventSource</code> sends <code>Last-Event-ID</code>, which the server treats as <code>sync</code>. The phone POSTs <code>/api/heartbeat</code> every 4 s; a stream silent for 12 s is dropped.</li>
 </ul>
 <h3>How the two differ</h3>
 <table>
