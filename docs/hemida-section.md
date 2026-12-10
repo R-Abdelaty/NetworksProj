@@ -1,7 +1,6 @@
 # Network, transport and server core (Hemida)
 
-Draft of my part of the 3-page PDF. Rows marked TBD are filled in after the
-run on the real Wi-Fi.
+My part of the 3-page PDF.
 
 ## Network and link layer
 
